@@ -1,0 +1,21 @@
+{
+  "protocol_version": 0,
+  "schema_version": 1,
+  "event_id": "fixture-replay-camera-idle-1",
+  "server_id": "slgo-local-7779",
+  "instance_id": "instance-2026-11-15-1000",
+  "round_id": null,
+  "sequence": 3,
+  "type": "replay.camera",
+  "sent_at": "2026-11-15T09:58:00Z",
+  "payload": {
+    "match_id": null,
+    "loading": false,
+    "tracks_loading": false,
+    "save_failed": false,
+    "path_display": false,
+    "selected": null,
+    "viewing": null,
+    "shots": []
+  }
+}

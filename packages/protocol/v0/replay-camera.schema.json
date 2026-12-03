@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://slgo.dev/slui/protocol/v0/replay-camera.schema.json",
+  "title": "SLGO demo replay camera (replay.camera)",
+  "description": "The loaded recording's camera shots as one viewer sees them; one recipient per publish, cached and replayed after the baseline. Rules the schema cannot express (parseReplayCamera): shot names unique ignoring case and none of free/all/here/now; selected and viewing name a shot; keys and preview_path ordered by at_ms; aim path only on a path shot, target_view only on follow/mount; no shots while match_id is null or loading.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["match_id", "loading", "tracks_loading", "save_failed", "path_display", "selected", "viewing", "shots"],
+  "properties": {
+    "match_id": { "description": "The loaded recording; null when nothing is loaded.", "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S" }] },
+    "loading": { "description": "The camera file is still being read: no shots yet, edits are rejected.", "type": "boolean" },
+    "tracks_loading": { "description": "Player tracks are still being built; shots that follow, orbit or look at a player are not smoothed yet.", "type": "boolean" },
+    "save_failed": { "description": "The latest save of the camera file failed (the plugin retries).", "type": "boolean" },
+    "path_display": { "description": "The in-game path display, shared by every viewer.", "type": "boolean" },
+    "selected": { "description": "This viewer's selected shot.", "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/name" }] },
+    "viewing": { "description": "The shot this viewer watches through (camera view).", "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/name" }] },
+    "shots": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/shot" } }
+  },
+  "$defs": {
+    "name": { "description": "1-16 of A-Z a-z 0-9 _ -.", "type": "string", "pattern": "^[A-Za-z0-9_-]{1,16}$" },
+    "ms": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "coordinate": { "description": "World metres (Unity axes, as the minimap's).", "type": "number", "minimum": -5000, "maximum": 5000 },
+    "pitch": { "description": "Degrees, up is positive.", "type": "number", "minimum": -88, "maximum": 88 },
+    "offset": { "description": "Metres.", "type": "number", "minimum": -50, "maximum": 50 },
+    "tau": { "description": "Smoothing time constant, seconds; 0 = none.", "type": "number", "minimum": 0, "maximum": 5 },
+    "slot": { "type": "integer", "minimum": 0, "maximum": 254 },
+    "target": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind", "slot"], "properties": { "kind": { "const": "slot" }, "slot": { "$ref": "#/$defs/slot" } } },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "object", "serial"],
+          "properties": { "kind": { "const": "object" }, "object": { "enum": ["pickup", "projectile"] }, "serial": { "type": "integer", "minimum": 1, "maximum": 65535 } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["kind", "x", "y", "z"],
+          "properties": { "kind": { "const": "point" }, "x": { "$ref": "#/$defs/coordinate" }, "y": { "$ref": "#/$defs/coordinate" }, "z": { "$ref": "#/$defs/coordinate" } }
+        }
+      ]
+    },
+    "position": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "path" } } },
+        {
+          "description": "follow: offset from the player turned with their heading, smoothed by tau. mount: fixed in the player's view frame (tau 0). throws: fly with the player's projectiles at throw_speed (0 = unchanged).",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "slot", "back", "up", "side", "tau", "preset", "throws", "throw_speed"],
+          "properties": {
+            "kind": { "enum": ["follow", "mount"] },
+            "slot": { "$ref": "#/$defs/slot" },
+            "back": { "$ref": "#/$defs/offset" },
+            "up": { "$ref": "#/$defs/offset" },
+            "side": { "$ref": "#/$defs/offset" },
+            "tau": { "$ref": "#/$defs/tau" },
+            "preset": { "description": "The last preset applied (display only).", "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/name" }] },
+            "throws": { "type": "boolean" },
+            "throw_speed": { "oneOf": [{ "const": 0 }, { "type": "number", "minimum": 0.25, "maximum": 4 }] }
+          }
+        },
+        {
+          "description": "Circles center; phase 0 at t0_ms; period in seconds per turn, negative = the other way.",
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "center", "radius", "period", "height", "t0_ms", "tau"],
+          "properties": {
+            "kind": { "const": "orbit" },
+            "center": { "$ref": "#/$defs/target" },
+            "radius": { "type": "number", "minimum": 0.1, "maximum": 100 },
+            "period": { "type": "number", "minimum": -600, "maximum": 600, "not": { "exclusiveMinimum": -0.1, "exclusiveMaximum": 0.1 } },
+            "height": { "$ref": "#/$defs/offset" },
+            "t0_ms": { "$ref": "#/$defs/ms" },
+            "tau": { "$ref": "#/$defs/tau" }
+          }
+        }
+      ]
+    },
+    "aim": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "path" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "target"], "properties": { "kind": { "const": "look_at" }, "target": { "$ref": "#/$defs/target" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "pitch"], "properties": { "kind": { "const": "target_heading" }, "pitch": { "$ref": "#/$defs/pitch" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "reverse"], "properties": { "kind": { "const": "target_view" }, "reverse": { "type": "boolean" } } }
+      ]
+    },
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at_ms", "x", "y", "z", "yaw", "pitch", "interp", "cut", "speed"],
+      "properties": {
+        "at_ms": { "$ref": "#/$defs/ms" },
+        "x": { "$ref": "#/$defs/coordinate" },
+        "y": { "$ref": "#/$defs/coordinate" },
+        "z": { "$ref": "#/$defs/coordinate" },
+        "yaw": { "type": "number", "minimum": 0, "exclusiveMaximum": 360 },
+        "pitch": { "$ref": "#/$defs/pitch" },
+        "interp": { "description": "The segment from this key to the next.", "enum": ["smooth", "linear", "hold"] },
+        "cut": { "description": "Cut to this key's pose when playback reaches it.", "type": "boolean" },
+        "speed": { "description": "Playback speed from this key on; null = unchanged.", "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0.25, "maximum": 4 }] }
+      }
+    },
+    "shot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "position", "aim", "keys", "preview_path"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "position": { "$ref": "#/$defs/position" },
+        "aim": { "$ref": "#/$defs/aim" },
+        "keys": { "type": "array", "maxItems": 256, "items": { "$ref": "#/$defs/key" } },
+        "preview_path": {
+          "description": "The camera's track for the minimap.",
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["at_ms", "x", "y", "z"],
+            "properties": { "at_ms": { "$ref": "#/$defs/ms" }, "x": { "$ref": "#/$defs/coordinate" }, "y": { "$ref": "#/$defs/coordinate" }, "z": { "$ref": "#/$defs/coordinate" } }
+          }
+        }
+      }
+    }
+  }
+}

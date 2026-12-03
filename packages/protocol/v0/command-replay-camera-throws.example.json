@@ -1,0 +1,8 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-5f607182",
+  "action": "throws",
+  "shot": "kestrel",
+  "throws": true,
+  "throw_speed": 0.25
+}

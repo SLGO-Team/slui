@@ -4,6 +4,7 @@ import {
   isReplayJump,
   type CommandResult,
   type ConnectionStatus,
+  type ReplayCamera,
   type ReplayCatalog,
   type ReplayCommand,
   type ReplayControlCommand,
@@ -18,7 +19,7 @@ import type { RoundHudViewModel } from "../hud/model.ts";
 
 /** The events replayReducer reads; App dispatches no others to it (each dispatch re-renders App). */
 export const REPLAY_EVENT_TYPES: ReadonlySet<SlgoEvent["type"]> = new Set<SlgoEvent["type"]>([
-  "sidecar.baseline", "replay.state", "replay.catalog", "command.result",
+  "sidecar.baseline", "replay.state", "replay.catalog", "replay.camera", "command.result",
 ]);
 
 /** A replay command without a result after this long is dropped with a notice (the sidecar answers within 5 s). */
@@ -53,6 +54,8 @@ export type ReplayFeatureState = {
   connectionStatus: ConnectionStatus;
   /** The latest `replay.state` of this connection and its local receive time (wall clock); null = not in replay mode. */
   current: ReplayCurrent | null;
+  /** The latest `replay.camera` of this connection (the camera panel reads it); null before the first. */
+  camera: ReplayCamera | null;
   catalog: {
     /** The catalog command whose page is awaited or shown; pages of older queries are dropped. */
     commandId: string | null;
@@ -90,6 +93,7 @@ export type PendingPlayback = {
 export const initialReplayState: ReplayFeatureState = {
   connectionStatus: "signed-out",
   current: null,
+  camera: null,
   catalog: { commandId: null, page: null, rejected: null, filters: EMPTY_CATALOG_FILTERS, revision: 0 },
   pending: {},
   notice: null,
@@ -204,7 +208,7 @@ export function replayReducer(state: ReplayFeatureState, action: ReplayAction): 
       switch (event.type) {
         // Every connection starts outside replay mode; the sidecar replays replay.state right after the baseline.
         case "sidecar.baseline":
-          return { ...state, current: null, pending: {}, pendingSeekMs: null, pendingPlayback: null, notice: null, catalog: { ...state.catalog, commandId: null, page: null, rejected: null } };
+          return { ...state, current: null, camera: null, pending: {}, pendingSeekMs: null, pendingPlayback: null, notice: null, catalog: { ...state.catalog, commandId: null, page: null, rejected: null } };
         case "replay.state": {
           // Still waiting for a result: keep the optimistic playback, from the position this state reports.
           const playback = state.pendingPlayback;
@@ -216,6 +220,8 @@ export function replayReducer(state: ReplayFeatureState, action: ReplayAction): 
           // Only the page of the latest query; it may come before or after the command's result.
           if (event.payload.command_id !== state.catalog.commandId) return state;
           return { ...state, catalog: { ...state.catalog, page: event.payload, rejected: null } };
+        case "replay.camera":
+          return { ...state, camera: event.payload };
         case "command.result":
           return resolve(state, event.payload, receivedAtMs);
         default:

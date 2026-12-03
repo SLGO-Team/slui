@@ -1,0 +1,68 @@
+{
+  "protocol_version": 0,
+  "schema_version": 1,
+  "event_id": "fixture-replay-camera-1",
+  "server_id": "slgo-local-7779",
+  "instance_id": "instance-2026-11-15-1000",
+  "round_id": null,
+  "sequence": 34,
+  "type": "replay.camera",
+  "sent_at": "2026-11-15T10:00:00Z",
+  "payload": {
+    "match_id": "0193f1c2-7a5e-7c41-9d2b-5e8f6a1b2c3d",
+    "loading": false,
+    "tracks_loading": false,
+    "save_failed": false,
+    "path_display": true,
+    "selected": "cam1",
+    "viewing": null,
+    "shots": [
+      {
+        "name": "cam1",
+        "position": { "kind": "path" },
+        "aim": { "kind": "path" },
+        "keys": [
+          { "at_ms": 58000, "x": 120.5, "y": -98.35, "z": 96.2, "yaw": 90, "pitch": -8, "interp": "smooth", "cut": false, "speed": null },
+          { "at_ms": 60500, "x": 131.25, "y": -98.35, "z": 101.8, "yaw": 72.5, "pitch": -12.5, "interp": "linear", "cut": false, "speed": 0.5 },
+          { "at_ms": 62000, "x": 138, "y": -97.5, "z": 104.4, "yaw": 45, "pitch": -20, "interp": "hold", "cut": true, "speed": 1 }
+        ],
+        "preview_path": [
+          { "at_ms": 58000, "x": 120.5, "y": -98.35, "z": 96.2 },
+          { "at_ms": 59250, "x": 126.1, "y": -98.35, "z": 99.3 },
+          { "at_ms": 60500, "x": 131.25, "y": -98.35, "z": 101.8 },
+          { "at_ms": 62000, "x": 138, "y": -97.5, "z": 104.4 }
+        ]
+      },
+      {
+        "name": "kestrel",
+        "position": { "kind": "follow", "slot": 2, "back": 1.4, "up": 0.1, "side": 0.55, "tau": 0.1, "preset": "shoulder", "throws": true, "throw_speed": 0.25 },
+        "aim": { "kind": "target_heading", "pitch": -5 },
+        "keys": [],
+        "preview_path": [
+          { "at_ms": 61000, "x": 133.6, "y": -98.4, "z": 103.1 },
+          { "at_ms": 66000, "x": 137.9, "y": -98.4, "z": 108.7 },
+          { "at_ms": 71000, "x": 140.2, "y": -98.4, "z": 115 }
+        ]
+      },
+      {
+        "name": "gunback",
+        "position": { "kind": "mount", "slot": 2, "back": -1.3, "up": -0.2, "side": 0, "tau": 0, "preset": "gunback", "throws": false, "throw_speed": 0.25 },
+        "aim": { "kind": "target_view", "reverse": true },
+        "keys": [],
+        "preview_path": []
+      },
+      {
+        "name": "orbit-a",
+        "position": { "kind": "orbit", "center": { "kind": "slot", "slot": 1 }, "radius": 4, "period": -12, "height": 0.5, "t0_ms": 61000, "tau": 0.1 },
+        "aim": { "kind": "look_at", "target": { "kind": "slot", "slot": 1 } },
+        "keys": [],
+        "preview_path": [
+          { "at_ms": 61000, "x": 128, "y": -98, "z": 100 },
+          { "at_ms": 64000, "x": 124, "y": -98, "z": 104 },
+          { "at_ms": 67000, "x": 120, "y": -98, "z": 100 },
+          { "at_ms": 70000, "x": 124, "y": -98, "z": 96 }
+        ]
+      }
+    ]
+  }
+}

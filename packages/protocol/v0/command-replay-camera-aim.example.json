@@ -1,0 +1,8 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-718293a4",
+  "action": "aim",
+  "shot": "gunback",
+  "aim": "view",
+  "reverse": true
+}
