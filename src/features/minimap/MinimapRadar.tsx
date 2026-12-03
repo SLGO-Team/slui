@@ -3,7 +3,7 @@ import { useOverlayScale } from "../../shared/overlay";
 import { radarMarkerNumber, type MinimapViewModel, type RadarBombsite, type RadarKeycard } from "./model";
 import type { MapGeometry } from "./resolver";
 import { mapBlendLayers } from "./roomWash";
-import { cameraToRadar, roomArtworkToWorld, type RadarMarker } from "./camera";
+import { cameraToRadar, roomArtworkToWorld, worldToRadar, type RadarMarker } from "./camera";
 import { useMinimapView, type MinimapStore, type RadarControls, type RadarPreferences } from "./useMinimapFeature";
 import { useBackdropRef } from "../../platform/backdrop";
 import { PLAYER_COLORS } from "../hud/presentation";
@@ -105,6 +105,47 @@ function FrozenMarker({ marker, className, wash }: { marker: RadarMarker; classN
   </span>;
 }
 
+/**
+ * A demo replay camera shot drawn over the map (task 12-03-replay-camera-panel, SLGO design §7.2): the plugin's preview
+ * polyline in world coordinates and the path keys (numbered like `demo cam keys`, coloured like the in-game display).
+ */
+export type RadarCameraPath = {
+  points: readonly { x: number; z: number }[];
+  keys: readonly { x: number; z: number; number: number; color: string; selected: boolean }[];
+};
+/** The in-game path display's path colour (ReplayCameraPathDisplay DotColor). */
+const CAMERA_PATH_STROKE = "#ffd94d";
+
+function CameraPathLayer({ path, radar, clipId }: { path: RadarCameraPath; radar: MinimapViewModel; clipId: string }) {
+  const { camera, viewSize } = radar;
+  // The polyline lives in projected world space (x, -z) under one camera transform, like the rooms; the stroke keeps its
+  // pixel width. The key dots are placed per frame so they keep their size and stay upright.
+  const points = useMemo(() => path.points.map((point) => `${point.x},${-point.z}`).join(" "), [path.points]);
+  if (!camera) return null;
+  return <svg className="minimap-radar__camera-path" width={viewSize} height={viewSize} viewBox={`0 0 ${viewSize} ${viewSize}`} aria-hidden="true">
+    <defs><clipPath id={clipId}>
+      {radar.shape === "square" ? <rect x="1" y="1" width={viewSize - 2} height={viewSize - 2} />
+        : <circle cx={viewSize / 2} cy={viewSize / 2} r={viewSize / 2 - 1} />}
+    </clipPath></defs>
+    <g clipPath={`url(#${clipId})`}>
+      {path.points.length > 1 ? <g transform={cameraToRadar(camera)}>
+        <polyline points={points} fill="none" stroke={CAMERA_PATH_STROKE} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round"
+          vectorEffect="non-scaling-stroke" opacity={0.9} />
+      </g> : null}
+      {path.keys.map((key) => {
+        const at = worldToRadar(key, camera);
+        // A diamond (the panel's key mark), never a disc: observer numbers already draw players as numbered discs.
+        const half = key.selected ? 7.5 : 6;
+        return <g key={key.number} className="minimap-radar__camera-key" data-selected={key.selected || undefined}>
+          <rect x={-half} y={-half} width={half * 2} height={half * 2} transform={`translate(${at.x} ${at.y}) rotate(45)`}
+            fill={key.color} stroke={key.selected ? "#fff" : "#000"} strokeWidth={key.selected ? 2 : 1} />
+          <text x={at.x} y={at.y} dy="0.35em" textAnchor="middle" fontSize={key.selected ? 10 : 8}>{key.number}</text>
+        </g>;
+      })}
+    </g>
+  </svg>;
+}
+
 const KEYCARD_ICON = "/assets/slui-svg/KeycardNTFCommander.svg";
 
 const KeycardItem = memo(function KeycardItem({ keycard, observer, teammateColors, filterPrefix }: { keycard: RadarKeycard; observer: boolean;
@@ -188,8 +229,10 @@ const PlayerMarker = memo(function PlayerMarker({ marker, filterPrefix, slotColo
   </span>;
 }, sameItemProps);
 
-export function MinimapRadar({ radar, playerColors = {}, teammateColors = true, playerNumbers = {}, role = null, generatorActive = false }: {
+export function MinimapRadar({ radar, playerColors = {}, teammateColors = true, playerNumbers = {}, role = null, generatorActive = false, cameraPath = null }: {
   radar: MinimapViewModel;
+  /** A demo replay camera shot to draw over the map (the camera panel's selected shot), or null. */
+  cameraPath?: RadarCameraPath | null;
   playerColors?: Readonly<Record<string, string>>;
   /** `teammateColorRule(hud).slots`: false draws friendly players and their keycard in the side colours. */
   teammateColors?: boolean;
@@ -230,6 +273,7 @@ export function MinimapRadar({ radar, playerColors = {}, teammateColors = true, 
           </div>
           {layers && layers.liftOpacity > 0 ? <RadarMap className="minimap-radar__lift" clipId={`${id}-lift-clip`} radar={radar}
             blend style={{ opacity: layers.liftOpacity }} /> : null}
+          {cameraPath ? <CameraPathLayer path={cameraPath} radar={radar} clipId={`${id}-camera-clip`} /> : null}
           <div className="minimap-radar__markers" aria-hidden="true" style={{ "--radar-icon-scale": radar.iconScale } as CSSProperties}>
             {radar.bombsites.map((site) => <BombsiteIcon key={site.label} site={site} filterPrefix={id} />)}
             {radar.keycard ? <KeycardItem keycard={radar.keycard} observer={radar.observer} teammateColors={teammateColors} filterPrefix={id} /> : null}
@@ -246,10 +290,10 @@ export function MinimapRadar({ radar, playerColors = {}, teammateColors = true, 
 }
 
 /** The radar bound to the minimap store: its per-frame clock re-renders this subtree, not the overlay. */
-export function LiveMinimapRadar({ store, preferences, controls, playerColors, teammateColors, playerNumbers, role, generatorActive }: {
-  store: MinimapStore; preferences?: Partial<RadarPreferences>; controls?: Partial<RadarControls>;
+export function LiveMinimapRadar({ store, preferences, controls, playerColors, teammateColors, playerNumbers, role, generatorActive, cameraPath }: {
+  store: MinimapStore; preferences?: Partial<RadarPreferences>; controls?: Partial<RadarControls>; cameraPath?: RadarCameraPath | null;
   playerColors?: Readonly<Record<string, string>>; teammateColors?: boolean; playerNumbers?: Readonly<Record<string, string>>;
   role?: Role | null; generatorActive?: boolean }) {
   return <MinimapRadar radar={useMinimapView(store, { preferences, controls })} playerColors={playerColors} teammateColors={teammateColors}
-    playerNumbers={playerNumbers} role={role} generatorActive={generatorActive} />;
+    playerNumbers={playerNumbers} role={role} generatorActive={generatorActive} cameraPath={cameraPath} />;
 }

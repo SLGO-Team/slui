@@ -28,13 +28,15 @@ import { winPanelRosterFromHud } from "./features/winpanel/presentation";
 import { TeamSelect } from "./features/teamselect/TeamSelect";
 import { selectTeamSelect } from "./features/teamselect/presentation";
 import { useTeamSelectFeature } from "./features/teamselect/useTeamSelectFeature";
-import { REPLAY_TOO_FAST_TEXT, replayLineAgeMs, selectReplayMode } from "./features/replay/model";
+import { REPLAY_TOO_FAST_TEXT, replayLineAgeMs, replayPlayerRows, selectReplayMode } from "./features/replay/model";
 import { useReplayFeature } from "./features/replay/useReplayFeature";
 import { useReplayHighlights } from "./features/replay/useReplayHighlights";
 import { catalogQuery, replayCatalog, replayCommandLabel, replayLoad, replayPin, replayUnpin } from "./features/replay/commands";
 import type { ReplayCatalogFilters } from "./features/replay/model";
 import { ReplayController, ReplayHighlightFade } from "./features/replay/ReplayController";
 import { ReplayCatalogPanel } from "./features/replay/ReplayCatalogPanel";
+import { ReplayCameraPanel } from "./features/replay/camera/ReplayCameraPanel";
+import { cameraRadarPath, cameraTimelineMarks, selectCameraPanel } from "./features/replay/camera/model";
 import { HudTimeContext, wallDelayUntil } from "./shared/hudTime";
 import { createOverlayWindowController, type SlgoConnection } from "./platform";
 import type * as DebugHarnessModule from "./mocks/harness";
@@ -1019,6 +1021,25 @@ function App({ harness }: AppProps) {
   const loadReplay = useCallback((matchId: string) => handleReplayCommand(replayLoad(matchId)), [handleReplayCommand]);
   const pinReplay = useCallback((matchId: string, reason: string) => handleReplayCommand(replayPin(matchId, reason)), [handleReplayCommand]);
   const unpinReplay = useCallback((matchId: string) => handleReplayCommand(replayUnpin(matchId)), [handleReplayCommand]);
+  // The camera panel (task 12-03-replay-camera-panel): docked over the full bar while a recording is loaded, the
+  // recordings panel closed and the plugin sent replay.camera; its selected shot also marks the timeline and the radar.
+  const [cameraKeyAtMs, setCameraKeyAtMs] = useState<number | null>(null);
+  const replayCamera = replayFeature.state.camera;
+  const replayDemo = replayFeature.state.current?.state.demo ?? null;
+  const replayPovSlot = replayFeature.state.current?.state.pov_slot ?? null;
+  const cameraPanelShown = replayBarMode === "full" && !replayCatalogOpen && replayDemo !== null
+    && replayCamera !== null && replayCamera.match_id === replayDemo.match_id;
+  // The key selection belongs to one recording's shots (kept by time): another recording starts without one.
+  const cameraMatchId = replayDemo?.match_id ?? null;
+  useEffect(() => setCameraKeyAtMs(null), [cameraMatchId]);
+  const cameraView = useMemo(() => cameraPanelShown && replayCamera ? selectCameraPanel(replayCamera, cameraKeyAtMs) : null,
+    [cameraKeyAtMs, cameraPanelShown, replayCamera]);
+  const cameraMarks = useMemo(() => cameraView && replayDemo ? cameraTimelineMarks(cameraView.shot, replayDemo.duration_ms, cameraView.selectedKey) : null,
+    [cameraView, replayDemo]);
+  const cameraPath = useMemo(() => cameraView ? cameraRadarPath(cameraView.shot, cameraView.selectedKey) : null, [cameraView]);
+  const cameraPlayers = useMemo(() => cameraPanelShown && replayDemo ? replayPlayerRows(replayDemo, hud, replayPovSlot) : [],
+    [cameraPanelShown, hud, replayDemo, replayPovSlot]);
+  const handleCameraCommand = useCallback((command: ReplayCommand) => handleReplayCommand(command), [handleReplayCommand]);
   const replayStateRef = useRef(replayFeature.state);
   replayStateRef.current = replayFeature.state;
   useEffect(() => {
@@ -1075,7 +1096,7 @@ function App({ harness }: AppProps) {
         <LiveMinimapRadar store={minimapFeature.store} preferences={minimapOptions}
           controls={minimapControls}
           playerColors={playerColors} teammateColors={teammateColors} playerNumbers={playerNumbers} role={viewerRole}
-          generatorActive={hud.hasSnapshot && hud.clockMode === "generator"} />
+          generatorActive={hud.hasSnapshot && hud.clockMode === "generator"} cameraPath={cameraPath} />
         <ShopPanel
           shop={displayedShop}
           role={shopRole}
@@ -1104,7 +1125,12 @@ function App({ harness }: AppProps) {
         />
         {replayBarMode !== null ? (
           <ReplayController mode={replayBarMode} replay={replayFeature.state} hud={hud} catalogOpen={replayCatalogOpen}
-            highlights={replayHighlights} commandWaitMs={replayCommandWaitMs} onCommand={handleReplayCommand} onToggleCatalog={toggleReplayCatalog} onLeaveFull={leaveReplayConsole} />
+            highlights={replayHighlights} commandWaitMs={replayCommandWaitMs} onCommand={handleReplayCommand} onToggleCatalog={toggleReplayCatalog} onLeaveFull={leaveReplayConsole}
+            cameraMarks={cameraMarks} />
+        ) : null}
+        {cameraPanelShown && replayCamera && replayDemo ? (
+          <ReplayCameraPanel camera={replayCamera} durationMs={replayDemo.duration_ms} players={cameraPlayers} povSlot={replayPovSlot}
+            selectedKeyAtMs={cameraKeyAtMs} onSelectKey={setCameraKeyAtMs} onCommand={handleCameraCommand} />
         ) : null}
         {replayBarMode === "full" && replayCatalogOpen ? (
           <ReplayCatalogPanel catalog={replayCatalogState} pending={replayFeature.state.pending}

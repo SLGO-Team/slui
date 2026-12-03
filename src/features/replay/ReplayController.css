@@ -156,6 +156,43 @@
   background-color: rgba(255, 255, 255, 0.16);
 }
 
+/* SLGO's camera panel (task 12-03-replay-camera-panel): the selected path shot's keys as 2px ticks across the band row
+   (the selected key 4px), coloured like the plugin's in-game path display, and its span from the first key to the last
+   as a 4px strip just under the bands, so it never mixes with the rounds' shading. Drawn only while the panel shows. */
+.replay-camera-marks {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 50px;
+  pointer-events: none;
+}
+
+.replay-camera-span {
+  position: absolute;
+  top: 40px;
+  height: 4px;
+  left: calc(var(--start) * (100% - 16px) + 8px);
+  width: calc((var(--end) - var(--start)) * (100% - 16px));
+  background-color: rgba(255, 255, 255, 0.438);
+}
+
+.replay-camera-tick {
+  position: absolute;
+  top: 25px;
+  width: 2px;
+  height: 18px;
+  left: calc(var(--at) * (100% - 16px) + 7px);
+  background-color: var(--tick-color, #fff);
+}
+
+.replay-camera-tick[data-selected] {
+  top: 22px;
+  width: 4px;
+  height: 24px;
+  left: calc(var(--at) * (100% - 16px) + 6px);
+}
+
 /* .highlight-icon 22px, wash #707070 with brightness 0.8 in the CSS, but in-game captures measure ~#6e6e6e (the
    capture is the authority); hover lifts 2px, scales 1.2 and brightens. */
 .replay-highlight-icon {

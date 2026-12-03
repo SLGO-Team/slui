@@ -26,6 +26,7 @@ import {
   type ReplayPlayerRow,
 } from "./model.ts";
 import type { ReplayHighlights } from "./useReplayHighlights.ts";
+import type { CameraTimelineMarks } from "./camera/model.ts";
 import { formatDemoTime, formatSpeedLabel, REPLAY_SPEED_STOP_NORMAL, REPLAY_SPEED_STOPS, REPLAY_TEXT, speedStopFor } from "./presentation.ts";
 import "./ReplayController.css";
 
@@ -48,6 +49,8 @@ export type ReplayControllerProps = {
   onToggleCatalog(): void;
   /** Esc with nothing else to close: back to the minimal bar. */
   onLeaveFull(): void;
+  /** The camera panel's selected path shot (`cameraTimelineMarks`): key ticks and its span, drawn on the band row. */
+  cameraMarks?: CameraTimelineMarks | null;
 };
 
 const STEP_SECONDS = REPLAY_STEP_MS / 1_000;
@@ -69,7 +72,7 @@ function canvasBox(element: Element, canvas: HTMLElement | null, scale: number) 
   return { left: (box.left - origin.left) / scale, top: (box.top - origin.top) / scale, width: box.width / scale, height: box.height / scale };
 }
 
-export const ReplayController = memo(function ReplayController({ mode, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onLeaveFull }: ReplayControllerProps) {
+export const ReplayController = memo(function ReplayController({ mode, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onLeaveFull, cameraMarks = null }: ReplayControllerProps) {
   const scale = useOverlayScale();
   const visible = useOverlayVisible();
   const full = mode === "full";
@@ -372,6 +375,14 @@ export const ReplayController = memo(function ReplayController({ mode, replay, h
                     style={{ "--start": band.start, "--end": band.end } as CSSProperties} />
                 ))}
               </div>
+              {cameraMarks ? (
+                <div className="replay-camera-marks" aria-hidden="true">
+                  {cameraMarks.span ? <span className="replay-camera-span"
+                    style={{ "--start": cameraMarks.span.start, "--end": cameraMarks.span.end } as CSSProperties} /> : null}
+                  {cameraMarks.ticks.map((tick, index) => <span key={index} className="replay-camera-tick" data-selected={tick.selected || undefined}
+                    style={{ "--at": tick.at, "--tick-color": tick.color } as CSSProperties} />)}
+                </div>
+              ) : null}
               {highlightsOn && demo ? (
                 <div className="replay-highlight-markers">
                   {highlights.intervals.map((interval) => (

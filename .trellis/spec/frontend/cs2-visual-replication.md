@@ -845,6 +845,20 @@ design §12 and task `11-17-demo-replay-bar-fixes` (CS2 behaviour read from the 
   counterpart; it reuses the popup style, centred.
 - Status line (loading, load failure, rejected command; CS2 has none): one line in the popup style just above the
   bar's left end.
+- Camera panel (SLGO, no CS2 counterpart; task `12-03-replay-camera-panel`, layout confirmed by the user 2026-12-03):
+  `src/features/replay/camera/` (`model.ts` derives everything from `replay.camera`, `commands.ts` builds
+  `command.replay.camera`, `ReplayCameraPanel.tsx` / `.css`). Shown only with the full bar, a loaded recording, the
+  recordings panel closed and a `replay.camera` for that recording. Docked on the bar's full-width canvas: 400 wide,
+  `right: 16px`, `bottom: 108px` (12 above the 96 bar), at most 560 high (the key list scrolls). The bar's language:
+  black 0.5 fill with its world blur and 2px black shadow, `#cccccc` Noto Sans Replay, numbers and times
+  (`mm:ss.fff`) in Stratum2 Replay Monodigit, controls with the bar's converted `#ffffff03` fill / `#ffffff10` border /
+  `#ffffff28` hover, the active segment `#ffffff40`, menus in the popup style. Rows that do not apply to the shot's kind
+  sit at 0.2 (like the player controls in highlights mode). Key colours are the plugin's in-game path display:
+  smooth `#ffffff`, linear `#5999ff`, hold `#ff9926`, a cut key `#ff4040`, the path `#ffd94d`; the same on the panel's
+  tags, the timeline ticks and the radar. Timeline: the selected `path` shot's keys as 2px ticks across the band row
+  (selected 4px), its first-to-last span as a 4px `#ffffff40` strip under the bands; other kinds have no span (v0
+  README). Number fields drag (step per design px) and send once on release, click to type; Esc in an input or menu
+  closes only that. The plugin is the authority: refusals show on the bar's status line.
 - No text shadow. Mock preview: `npm run dev:mock` with `?replay=playing|paused|idle|loading|error` (the preview
   background on, first person on slot 0, HUD debug scenes off); in mock mode `window.__SLUI_REPLAY_DEBUG__.send(command)`
   sends any replay command. Review set: minimal, full, recordings panel, loading, load failure, end, at 1920x1080.

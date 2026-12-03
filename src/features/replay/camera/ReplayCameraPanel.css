@@ -1,0 +1,629 @@
+/* The replay camera panel (task 12-03-replay-camera-panel; layout confirmed by the user 2026-12-03). No CS2
+   counterpart: it speaks the demo bar's language (ReplayController.css, spec cs2-visual-replication §17): the bar's
+   black 0.5 fill with its world blur, #cccccc text in Noto Sans Replay, numbers in Stratum2 Replay Monodigit, controls
+   with the bar's #ffffff03 fill / #ffffff28 hover, popups #303030f0 with a #202020f0 border. Translucent whites are
+   sRGB equivalents of the Panorama values (Panorama blends in linear light): over the ~60 panel #ffffff03 0.037,
+   #ffffff07 0.08, #ffffff10 0.16, #ffffff20 0.272, #ffffff28 0.318, #ffffff40 0.438; over the ~50 popups #ffffff20
+   0.289. Key colours are the plugin's in-game path display (ReplayCameraPathDisplay). No text shadows. */
+.replay-campanel-overlay {
+  position: fixed;
+  inset: 0;
+  /* With the demo bar (z-index 20), under the chat and menus; the recordings panel (33) hides it anyway. */
+  z-index: 20;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.replay-campanel-overlay *,
+.replay-campanel-overlay *::before,
+.replay-campanel-overlay *::after {
+  box-sizing: border-box;
+}
+
+/* The bar's canvas: full width, bottom-anchored, one overlay scale. */
+.replay-campanel-canvas {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: calc(100vw / var(--replay-scale));
+  height: calc(100vh / var(--replay-scale));
+  transform: scale(var(--replay-scale));
+  transform-origin: bottom left;
+  color: #cccccc;
+  font-family: "Noto Sans Replay", sans-serif;
+  font-size: 16px;
+  font-weight: 400;
+}
+
+/* 400 wide, 16 from the right edge, 12 above the full bar (96). */
+.replay-campanel {
+  position: absolute;
+  right: 16px;
+  bottom: 108px;
+  width: 400px;
+  max-height: 560px;
+  display: flex;
+  flex-direction: column;
+  background-color: rgba(0, 0, 0, 0.5);
+  box-shadow: 0 0 2px 0 #000;
+  pointer-events: auto;
+}
+
+:where(.replay-campanel) button,
+:where(.replay-campanel) input {
+  font: inherit;
+  color: inherit;
+}
+
+:where(.replay-campanel) button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: default;
+}
+
+:where(.replay-campanel) button:disabled {
+  opacity: 0.35;
+}
+
+/* --- 1. Tabs ------------------------------------------------------------------------------------------------ */
+.replay-campanel__tabs {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  height: 40px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.replay-campanel__tab-list {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.replay-campanel__tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-bottom: 2px solid transparent;
+  opacity: 0.6;
+  white-space: nowrap;
+}
+
+.replay-campanel__tab:hover:not(:disabled) {
+  opacity: 1;
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.replay-campanel__tab[data-selected] {
+  border-bottom-color: #fff;
+  color: #fff;
+  opacity: 1;
+}
+
+.replay-campanel__tab--add {
+  padding: 0 12px;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 18px;
+}
+
+.replay-campanel__rename {
+  flex: none;
+  width: 110px;
+  margin: 6px 4px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.438);
+  border-radius: 2px;
+  background-color: rgba(0, 0, 0, 0.5);
+  outline: none;
+}
+
+.replay-campanel__switch-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 10px;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.replay-campanel__switch {
+  position: relative;
+  display: inline-block;
+  width: 30px;
+  height: 16px;
+  border-radius: 8px;
+  background-color: rgba(255, 255, 255, 0.272);
+}
+
+.replay-campanel__switch > span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background-color: #fff;
+  transition: left 0.1s ease-out;
+}
+
+.replay-campanel__switch[data-on] {
+  background-color: #cccccc;
+}
+
+.replay-campanel__switch[data-on] > span {
+  left: 16px;
+  background-color: #222;
+}
+
+.replay-campanel__switch-row:hover:not(:disabled) .replay-campanel__switch:not([data-on]) {
+  background-color: rgba(255, 255, 255, 0.438);
+}
+
+.replay-campanel__status {
+  flex: none;
+  padding: 6px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e0b060;
+  font-size: 14px;
+}
+
+.replay-campanel__empty {
+  padding: 24px 14px;
+  text-align: center;
+}
+
+/* --- Icons (masks over the bar's own art where it has one) ------------------------------------------------- */
+.replay-campanel__icon {
+  display: inline-block;
+  flex: none;
+  background-color: currentColor;
+  mask: center / contain no-repeat;
+}
+
+.replay-campanel__icon--video {
+  width: 22px;
+  height: 15px;
+  mask-image: url("/assets/replay/camera.svg");
+}
+
+.replay-campanel__icon--play {
+  width: 13px;
+  height: 13px;
+  mask-image: url("/assets/replay/play.svg");
+}
+
+/* The keyframe diamond: the in-game key sphere as a flat mark. */
+.replay-campanel__icon--key {
+  width: 10px;
+  height: 10px;
+  margin: 0 2px;
+  mask: none;
+  transform: rotate(45deg);
+}
+
+.replay-campanel__arrow {
+  display: inline-block;
+  width: 9px;
+  height: 18px;
+  background-color: #fff;
+  mask: url("/assets/replay/arrow.svg") center / contain no-repeat;
+}
+
+.replay-campanel__step--next .replay-campanel__arrow {
+  transform: scaleX(-1);
+}
+
+.replay-campanel__chevron {
+  width: 0;
+  height: 0;
+  border-top: 5px solid currentColor;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+}
+
+.replay-campanel__dots {
+  display: block;
+  width: 16px;
+  height: 4px;
+  background: radial-gradient(circle, currentColor 1.6px, transparent 2px) 0 0 / 5.33px 4px repeat-x;
+}
+
+/* --- 2. Shot settings -------------------------------------------------------------------------------------- */
+.replay-campanel__rows {
+  flex: none;
+  padding: 6px 0 4px;
+}
+
+.replay-campanel__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+}
+
+.replay-campanel__row[data-dim] {
+  opacity: 0.2;
+}
+
+.replay-campanel__row[data-dim] button:disabled {
+  opacity: 1;
+}
+
+.replay-campanel__label {
+  flex: none;
+  width: 48px;
+  color: #9a9a9a;
+  font-size: 14px;
+}
+
+/* The bar's .replay-interactive: #ffffff03 fill, #ffffff10 border, #ffffff28 / #ffffff40 on hover. */
+.replay-campanel__segment,
+.replay-campanel__select,
+.replay-campanel__step,
+.replay-campanel__player-name,
+.replay-campanel__button {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.037);
+}
+
+.replay-campanel__segment:hover:not(:disabled),
+.replay-campanel__select:hover:not(:disabled),
+.replay-campanel__step:hover:not(:disabled),
+.replay-campanel__player-name:hover:not(:disabled),
+.replay-campanel__button:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.438);
+  background-color: rgba(255, 255, 255, 0.318);
+}
+
+.replay-campanel__segments {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+}
+
+.replay-campanel__segment {
+  flex: 1;
+  height: 28px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.replay-campanel__segment[data-on] {
+  border-color: rgba(255, 255, 255, 0.438);
+  background-color: rgba(255, 255, 255, 0.438);
+  color: #fff;
+}
+
+.replay-campanel__select {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.replay-campanel__select--small {
+  flex: none;
+  min-width: 96px;
+}
+
+.replay-campanel__player {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+}
+
+.replay-campanel__step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.replay-campanel__player-name {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.replay-campanel__check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.replay-campanel__box {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.567);
+  border-radius: 2px;
+}
+
+.replay-campanel__box[data-on]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 0;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+/* --- 3. Keys ----------------------------------------------------------------------------------------------- */
+.replay-campanel__section {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 30px;
+  padding: 0 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  color: #9a9a9a;
+  font-size: 14px;
+}
+
+.replay-campanel__spacer {
+  flex: 1;
+}
+
+.replay-campanel__link {
+  font-size: 14px;
+  color: #9a9a9a;
+}
+
+.replay-campanel__link:hover:not(:disabled),
+.replay-campanel__link[data-armed] {
+  color: #fff;
+}
+
+.replay-campanel__keys {
+  flex: 1 1 auto;
+  min-height: 52px;
+  overflow-y: auto;
+  padding: 0 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.272) transparent;
+}
+
+.replay-campanel__keys-empty {
+  padding: 14px 6px;
+  color: #9a9a9a;
+  font-size: 14px;
+}
+
+.replay-campanel__key {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 26px;
+  padding: 0 4px 0 6px;
+  font-size: 14px;
+}
+
+.replay-campanel__key:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.replay-campanel__key[data-selected] {
+  background-color: rgba(255, 255, 255, 0.272);
+  color: #fff;
+}
+
+.replay-campanel__key-number,
+.replay-campanel__key-time,
+.replay-campanel__field-value,
+.replay-campanel__field-input {
+  font-family: "Stratum2 Replay Monodigit", "Noto Sans Replay", sans-serif;
+}
+
+.replay-campanel__key-number {
+  width: 26px;
+  text-align: right;
+}
+
+.replay-campanel__key-time {
+  width: 84px;
+}
+
+.replay-campanel__tag {
+  padding: 0 6px;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+}
+
+.replay-campanel__key-flags {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.replay-campanel__more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  border-radius: 2px;
+}
+
+.replay-campanel__more:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.318);
+}
+
+/* --- 4. Selected key / shot parameters --------------------------------------------------------------------- */
+.replay-campanel__editor {
+  flex: none;
+  margin: 6px 14px 0;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.replay-campanel__editor-title,
+.replay-campanel__editor-empty {
+  margin-bottom: 6px;
+  color: #9a9a9a;
+  font-size: 13px;
+}
+
+.replay-campanel__fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.replay-campanel__field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.replay-campanel__field[data-disabled] {
+  opacity: 0.35;
+}
+
+.replay-campanel__field-label {
+  color: #9a9a9a;
+  font-size: 12px;
+}
+
+.replay-campanel__field-value,
+.replay-campanel__field-input {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.08);
+  font-size: 14px;
+  line-height: 24px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.replay-campanel__field:not([data-disabled]):not([data-readonly]) .replay-campanel__field-value {
+  cursor: ew-resize;
+}
+
+.replay-campanel__field:not([data-disabled]):not([data-readonly]) .replay-campanel__field-value:hover,
+.replay-campanel__field-value[data-dragging] {
+  border-color: rgba(255, 255, 255, 0.438);
+  color: #fff;
+}
+
+.replay-campanel__field[data-readonly] .replay-campanel__field-value {
+  background-color: transparent;
+}
+
+.replay-campanel__field-input {
+  width: 100%;
+  border-color: rgba(255, 255, 255, 0.438);
+  background-color: rgba(0, 0, 0, 0.5);
+  outline: none;
+  user-select: text;
+}
+
+.replay-campanel__key-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.replay-campanel__segments--interp {
+  flex: none;
+  width: 150px;
+}
+
+/* --- 5. Footer --------------------------------------------------------------------------------------------- */
+.replay-campanel__footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.replay-campanel__button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.replay-campanel__button--primary:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.438);
+  background-color: rgba(255, 255, 255, 0.272);
+  color: #fff;
+}
+
+.replay-campanel__footer .replay-campanel__switch-row {
+  height: 32px;
+  padding: 0 0 0 8px;
+  border-left: 0;
+}
+
+/* --- Menus: the bar's popups (#PlayerList / #RoundMenu) ---------------------------------------------------- */
+.replay-campanel-menu {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 4px 0;
+  border: 1px solid rgba(32, 32, 32, 0.94);
+  border-radius: 3px;
+  background-color: rgba(48, 48, 48, 0.94);
+}
+
+.replay-campanel-menu__entry {
+  width: 100%;
+  padding: 4px 12px;
+  color: #e0e0e0;
+  font-size: 16px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.replay-campanel-menu__entry:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.289);
+}
+
+.replay-campanel-menu__entry[data-on] {
+  background-color: rgba(255, 255, 255, 0.175);
+  font-weight: 700;
+}

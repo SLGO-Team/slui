@@ -201,6 +201,13 @@ last batched status can miss a connecting/baseline-required reset.
   span), centred on the dot with CS2's 1px top / right margins (net 0.5px down, 0.5px left), scaled with the marker.
   `PlayerLetter`, footstep rings and team-counter numbers are not drawn. Mock preview: `?minimapViewer=observer`
   (team-less, every marker observed, opponents from the roster's SCP players, following `minimapSpectate`).
+- Demo replay camera path (SLGO, task `12-03-replay-camera-panel`; SLGO design 11-30-replay-camera §7.2): while the
+  replay camera panel shows, `MinimapRadar` takes `cameraPath` (`RadarCameraPath`, from `cameraRadarPath`) and draws
+  one SVG between the map and the markers, clipped to the radar shape: the shot's `preview_path` as a 2px `#ffd94d`
+  polyline in projected world space under `cameraToRadar` (`vector-effect: non-scaling-stroke`), and a `path` shot's
+  keys as numbered diamonds placed per frame with `worldToRadar` (6px half-diagonal, 7.5 selected with a white
+  outline; fill by interp like the in-game display). Keys are diamonds, never discs: observer numbers already draw
+  players as numbered discs. Not in the radar's own state; the radar's data and camera are unchanged.
 - CS2 `#SpeakingOnMap` / `#SpeakingOffMap` (client.dll, task `11-17-minimap-speaking`): v8 markers carry a required
   boolean `speaking`, which the parser allows to be true only on a `live` `teammate` (never self, an opponent, an
   observed player, a death X or a ghost, so never for a team-less viewer or a replay). The plugin sets it when the
