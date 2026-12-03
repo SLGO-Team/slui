@@ -286,6 +286,49 @@ export function selectReplayMode(state: ReplayFeatureState): boolean {
   return state.current !== null;
 }
 
+/** What the demo bar shows. Entering replay mode shows the minimal bar. */
+export type ReplayBarDisplay = "minimal" | "full" | "hidden";
+
+/**
+ * The demo bar's two independent switches (task 12-03-replay-input-control): what it shows, and whether the mouse and
+ * keyboard are SLUI's (`control`). Control implies the full bar: taking it shows the full bar, and the display key
+ * leaving the full bar releases it, so nothing unseen holds the mouse. Releasing it never changes the display.
+ */
+export type ReplayBarState = { display: ReplayBarDisplay; control: boolean };
+
+export const INITIAL_REPLAY_BAR: ReplayBarState = { display: "minimal", control: false };
+
+export type ReplayBarInput =
+  /** The display key: minimal -> full -> hidden -> minimal. */
+  | { type: "display-key" }
+  /** The control key. `canTake`: the game holds the foreground and the session is live (the overlay keys' rule). */
+  | { type: "control-key"; canTake: boolean }
+  /** Control ends without a key of its own: Escape, the foreground lost, input blocked, the session not live. */
+  | { type: "release"; reason: string }
+  /** Replay mode left: back to the initial state. */
+  | { type: "reset" };
+
+const NEXT_DISPLAY: Readonly<Record<ReplayBarDisplay, ReplayBarDisplay>> = { minimal: "full", full: "hidden", hidden: "minimal" };
+
+/** The demo bar's next state and the diagnostics line for it (null: nothing changed worth logging). */
+export function replayBarStep(state: ReplayBarState, input: ReplayBarInput): { state: ReplayBarState; log: string | null } {
+  switch (input.type) {
+    case "display-key": {
+      const display = NEXT_DISPLAY[state.display];
+      const control = state.control && display === "full";
+      return { state: { display, control }, log: `replay bar ${display}${state.control && !control ? "; replay control released: display hidden" : ""}` };
+    }
+    case "control-key":
+      if (state.control) return { state: { ...state, control: false }, log: "replay control released: control key" };
+      if (!input.canTake) return { state, log: null };
+      return { state: { display: "full", control: true }, log: `replay control taken${state.display === "full" ? "" : " (bar full)"}` };
+    case "release":
+      return state.control ? { state: { ...state, control: false }, log: `replay control released: ${input.reason}` } : { state, log: null };
+    case "reset":
+      return { state: INITIAL_REPLAY_BAR, log: null };
+  }
+}
+
 /**
  * What a new `replay.state` means for the rest of the HUD, against the previous one of this connection:
  * - `hudReset`: the recording changed (another one, or unloaded). A v1.0 recording sends only world payloads, so the

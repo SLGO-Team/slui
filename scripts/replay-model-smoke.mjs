@@ -29,6 +29,8 @@ import {
 import {
   currentRoundAt,
   EMPTY_CATALOG_FILTERS,
+  INITIAL_REPLAY_BAR,
+  replayBarStep,
   highlightIntervalAt,
   REPLAY_TOO_FAST_TEXT,
   replayFailureText,
@@ -608,4 +610,40 @@ const enter = (event = stateEvent, at = T0) => replayReducer(replayReducer(live,
   fire();
   assert.equal(sent, 4, "cancelled before the interval's end: nothing sent");
 }
-console.log("replay model smoke: mode, position, timeline, players, commands, seek pacer, command budget, optimistic playback, catalog, results, transitions, HUD clock, HUD reset, chat jump and highlights ok");
+// The demo bar's display and control (12-03-replay-input-control): the display key cycles what shows without taking
+// the mouse, the control key takes it (showing the full bar) and gives it back without changing the display.
+{
+  const run = (inputs, from = INITIAL_REPLAY_BAR) => inputs.reduce((acc, input) => {
+    const step = replayBarStep(acc.state, input);
+    return { state: step.state, logs: [...acc.logs, step.log] };
+  }, { state: from, logs: [] });
+  const display = { type: "display-key" };
+  const control = { type: "control-key", canTake: true };
+  // AC1: F6 cycles the three displays, control stays off.
+  assert.deepEqual(run([display, display, display]).state, INITIAL_REPLAY_BAR);
+  assert.deepEqual(run([display]).state, { display: "full", control: false });
+  assert.deepEqual(run([display, display]).logs, ["replay bar full", "replay bar hidden"]);
+  // AC2: one press from minimal or hidden takes control over the full bar; one press gives it back, the bar stays.
+  for (const from of ["minimal", "hidden", "full"]) {
+    const taken = run([control], { display: from, control: false });
+    assert.deepEqual(taken.state, { display: "full", control: true }, `taken from ${from}`);
+    assert.deepEqual(run([control], taken.state).state, { display: "full", control: false }, `released from ${from}: still full`);
+  }
+  assert.deepEqual(run([control]).logs, ["replay control taken (bar full)"]);
+  assert.deepEqual(run([control, control]).logs[1], "replay control released: control key");
+  // Not over the game or the session not live: nothing changes and the model logs nothing (App logs why).
+  assert.deepEqual(run([{ type: "control-key", canTake: false }]), { state: INITIAL_REPLAY_BAR, logs: [null] });
+  // AC3: Escape, the foreground and the rest release control only.
+  const released = run([control, { type: "release", reason: "escape" }]);
+  assert.deepEqual(released.state, { display: "full", control: false });
+  assert.equal(released.logs[1], "replay control released: escape");
+  assert.deepEqual(run([{ type: "release", reason: "escape" }]).logs, [null], "nothing to release");
+  // AC4: the display key leaving the full bar releases control with it.
+  const hidden = run([control, display]);
+  assert.deepEqual(hidden.state, { display: "hidden", control: false });
+  assert.equal(hidden.logs[1], "replay bar hidden; replay control released: display hidden");
+  // Leaving replay mode resets both.
+  assert.deepEqual(run([control, { type: "reset" }]).state, INITIAL_REPLAY_BAR);
+}
+
+console.log("replay model smoke: mode, position, timeline, players, commands, seek pacer, command budget, optimistic playback, catalog, results, transitions, HUD clock, HUD reset, chat jump, highlights and bar control ok");

@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "frontend spec"}
+{"file": ".trellis/spec/frontend/cs2-visual-replication.md", "reason": "replay bar section 17: display states and keys"}
+{"file": ".trellis/spec/frontend/system-boundaries.md", "reason": "replay bar and console, hotkey settings"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "frontend spec"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "frontend spec"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "frontend spec"}

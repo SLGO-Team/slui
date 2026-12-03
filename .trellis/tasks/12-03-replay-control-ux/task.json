@@ -1,0 +1,29 @@
+{
+  "id": "replay-control-ux",
+  "name": "replay-control-ux",
+  "title": "回放操控体验：操控键与精细定位",
+  "description": "回放剪辑的操控痛点：显示与操控拆成两个键（界面不变只切鼠标归属），以及关键帧用的逐帧 / 精细时间定位",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "23q3",
+  "assignee": "23q3",
+  "createdAt": "2026-12-03",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-03-replay-input-control",
+    "12-03-replay-fine-seek"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

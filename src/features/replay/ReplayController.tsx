@@ -39,6 +39,11 @@ export type ReplayBarMode = "minimal" | "full";
 
 export type ReplayControllerProps = {
   mode: ReplayBarMode;
+  /**
+   * The bar holds the mouse and keyboard (the replay control key, task 12-03-replay-input-control). Without it the full
+   * bar still shows everything but takes no input: its popups, tooltip, drag and keys are dropped.
+   */
+  interactive: boolean;
   replay: ReplayFeatureState;
   hud: RoundHudViewModel;
   catalogOpen: boolean;
@@ -47,8 +52,10 @@ export type ReplayControllerProps = {
   commandWaitMs(): number;
   onCommand(command: ReplayCommand, seekMs?: number | null): void;
   onToggleCatalog(): void;
-  /** Esc with nothing else to close: back to the minimal bar. */
-  onLeaveFull(): void;
+  /** Esc with nothing else to close: control goes back to the game, the bar stays. */
+  onRelease(): void;
+  /** The lowest status line, shown when nothing else is (how to take control of the full bar). */
+  idleHint?: string | null;
   /** The camera panel's selected path shot (`cameraTimelineMarks`): key ticks and its span, drawn on the band row. */
   cameraMarks?: CameraTimelineMarks | null;
 };
@@ -72,10 +79,12 @@ function canvasBox(element: Element, canvas: HTMLElement | null, scale: number) 
   return { left: (box.left - origin.left) / scale, top: (box.top - origin.top) / scale, width: box.width / scale, height: box.height / scale };
 }
 
-export const ReplayController = memo(function ReplayController({ mode, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onLeaveFull, cameraMarks = null }: ReplayControllerProps) {
+export const ReplayController = memo(function ReplayController({ mode, interactive, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onRelease, idleHint = null, cameraMarks = null }: ReplayControllerProps) {
   const scale = useOverlayScale();
   const visible = useOverlayVisible();
   const full = mode === "full";
+  // The full bar's controls take input only under control; the display itself follows `full`.
+  const operable = full && interactive;
   const canvasRef = useRef<HTMLDivElement>(null);
   const contents = useBackdropRef();
   const current = replay.current?.state ?? null;
@@ -146,7 +155,7 @@ export const ReplayController = memo(function ReplayController({ mode, replay, h
     return Math.min(1, Math.max(0, (clientX - box.left - thumb / 2) / Math.max(1, box.width - thumb)));
   }, [scale]);
   const onSliderDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!full || !demo || event.button !== 0) return;
+    if (!operable || !demo || event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = fractionAt(event.clientX) * demo.duration_ms;
     setDragging(true);
@@ -174,15 +183,15 @@ export const ReplayController = memo(function ReplayController({ mode, replay, h
     const timer = window.setTimeout(() => setQuitArmed(false), QUIT_CONFIRM_MS);
     return () => window.clearTimeout(timer);
   }, [quitArmed]);
-  // Leaving the full bar drops its transient state; a drag in progress is cancelled, never sent.
+  // Leaving the full bar or losing control drops its transient state; a drag in progress is cancelled, never sent.
   useEffect(() => {
-    if (full) return;
+    if (operable) return;
     setPopup({ kind: null, left: 0 });
     setTooltip(null);
     setQuitArmed(false);
     dragRef.current = null;
     setDragging(false);
-  }, [full]);
+  }, [operable]);
   const tip = (text: string): TipHandlers => ({
     onMouseEnter: (event: ReactMouseEvent<HTMLElement>) => {
       const box = canvasBox(event.currentTarget, canvasRef.current, scale);
@@ -301,7 +310,7 @@ export const ReplayController = memo(function ReplayController({ mode, replay, h
           if (dragRef.current !== null) finishDrag(false);
           else if (popup.kind !== null) setPopup({ kind: null, left: 0 });
           else if (catalogOpen) return false; // the catalog panel closes itself
-          else onLeaveFull();
+          else onRelease();
           return true;
         case " ": if (!event.repeat) onPlay(); return true;
         case "ArrowLeft": pacer.seekBy(-REPLAY_STEP_MS); return true;
@@ -322,17 +331,18 @@ export const ReplayController = memo(function ReplayController({ mode, replay, h
     if (handled) event.preventDefault();
   };
   useEffect(() => {
-    if (!full) return undefined;
+    if (!operable) return undefined;
     const onKey = (event: KeyboardEvent) => keysRef.current(event);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [full]);
+  }, [operable]);
 
   // --- Status line (SLGO's own: CS2 has no load states) ------------------------------------------------------------
   const status = replay.notice?.text
     ?? (current?.loading ? REPLAY_TEXT.loading(current.loading.match_id) : null)
     ?? (current?.load_error ? REPLAY_TEXT.loadFailed(current.load_error.match_id, current.load_error.reason) : null)
-    ?? (demo === null ? REPLAY_TEXT.noDemo : null);
+    ?? (demo === null ? REPLAY_TEXT.noDemo : null)
+    ?? idleHint;
 
   const speedStop = playback ? (playback.playing ? speedStopFor(playback.speed) : 0) : 0;
   const speedLabel = formatSpeedLabel(playback?.playing ? playback.speed : 0);
@@ -343,16 +353,16 @@ export const ReplayController = memo(function ReplayController({ mode, replay, h
 
   return (
     <section className="replay-overlay" aria-label="回放控制">
-      <div ref={canvasRef} className="replay-canvas" data-mode={mode} data-highlights={highlightsOn || undefined} style={{ "--replay-scale": scale } as CSSProperties}>
+      <div ref={canvasRef} className="replay-canvas" data-mode={mode} data-passive={interactive ? undefined : true} data-highlights={highlightsOn || undefined} style={{ "--replay-scale": scale } as CSSProperties}>
         <div className="replay-root">
           {status ? <div className="replay-status" role="status">{status}</div> : null}
-          {full && popup.kind === "players" ? (
+          {operable && popup.kind === "players" ? (
             <div className="replay-popup replay-player-list" style={{ left: popup.left, width: popup.width }}>
               {order.map((row) => <PlayerEntry key={row.slot} row={row} role={roleOf.get(row.slot) ?? null}
                 onSelect={() => { spectate(row.slot); setPopup({ kind: null, left: 0 }); }} />)}
             </div>
           ) : null}
-          {full && popup.kind === "round" ? (
+          {operable && popup.kind === "round" ? (
             <div className="replay-popup replay-round-menu" style={{ left: popup.left }}>
               {highlightsOn ? (
                 <button type="button" className="replay-popup__entry" onClick={() => { stepHighlight(0); setPopup({ kind: null, left: 0 }); }}>{REPLAY_TEXT.highlightStart}</button>
@@ -481,7 +491,7 @@ export const ReplayController = memo(function ReplayController({ mode, replay, h
             ) : null}
           </div>
         </div>
-        {full && tooltip ? (
+        {operable && tooltip ? (
           <div className="replay-tooltip" style={{ left: tooltip.x, top: tooltip.y }}>
             {tooltip.text === PLAY_TIP ? (paused ? REPLAY_TEXT.tooltip.play : REPLAY_TEXT.tooltip.pause) : tooltip.text}
           </div>

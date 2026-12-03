@@ -7,7 +7,8 @@ const ACTION_NAMES: Readonly<Record<HotkeyAction, string>> = {
   scoreboard: "计分板",
   chatGlobal: "全体聊天",
   chatTeam: "队伍聊天",
-  replay: "回放控制台",
+  replay: "回放栏显示",
+  replayControl: "回放操控",
 };
 
 const ROWS: readonly { action: HotkeyAction; label: string; note: string }[] = [
@@ -15,7 +16,8 @@ const ROWS: readonly { action: HotkeyAction; label: string; note: string }[] = [
   { action: "scoreboard", label: "计分板（按住）", note: "游戏处于前台时按住显示，松开隐藏；显示时按鼠标右键启用光标，可排序、切换统计页。" },
   { action: "chatGlobal", label: "全体聊天", note: "打开聊天框并发送给所有玩家；Enter 发送，Esc 关闭。" },
   { action: "chatTeam", label: "队伍聊天", note: "打开聊天框并只发送给队友。" },
-  { action: "replay", label: "回放控制台", note: "仅在回放服生效：打开 / 关闭回放控制台，打开时 UI 接管鼠标。" },
+  { action: "replay", label: "回放栏显示", note: "仅在回放服生效：在简洁 / 完整 / 隐藏之间切换回放栏，不接管鼠标。" },
+  { action: "replayControl", label: "回放操控", note: "仅在回放服生效：在操作回放与操作游戏之间切换；操作回放时 UI 接管鼠标和键盘，界面保持不变。" },
 ];
 
 export function HotkeySettings({ id, value, onChange, onReset }: {

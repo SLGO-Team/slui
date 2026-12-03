@@ -69,13 +69,14 @@ fn overlay_may_show() -> bool {
 const VK_CAPITAL: u32 = 0x14;
 // Windows virtual-key codes of the configurable hotkeys, the defaults until settings load:
 // B opens the shop, CapsLock is held for the scoreboard, Y and U open global and team
-// chat as in CS2, and F6 toggles the demo replay console (replay servers only; F3 is the
-// SCP:SL client's debug screen).
+// chat as in CS2; on replay servers F6 cycles the demo bar's display and F7 hands the mouse
+// and keyboard to it and back (F3 is the SCP:SL client's debug screen).
 static SHOP_HOTKEY: AtomicU32 = AtomicU32::new(0x42);
 static SCOREBOARD_HOTKEY: AtomicU32 = AtomicU32::new(VK_CAPITAL);
 static CHAT_GLOBAL_HOTKEY: AtomicU32 = AtomicU32::new(0x59);
 static CHAT_TEAM_HOTKEY: AtomicU32 = AtomicU32::new(0x55);
 static REPLAY_HOTKEY: AtomicU32 = AtomicU32::new(0x75);
+static REPLAY_CONTROL_HOTKEY: AtomicU32 = AtomicU32::new(0x76);
 
 // The open shop requests the hovered item for a teammate with R.
 const VK_R: u32 = 0x52;
@@ -99,6 +100,7 @@ struct ShortcutKeys {
     chat_global: u32,
     chat_team: u32,
     replay: u32,
+    replay_control: u32,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -108,16 +110,18 @@ fn shortcut_keys() -> ShortcutKeys {
         chat_global: CHAT_GLOBAL_HOTKEY.load(Ordering::SeqCst),
         chat_team: CHAT_TEAM_HOTKEY.load(Ordering::SeqCst),
         replay: REPLAY_HOTKEY.load(Ordering::SeqCst),
+        replay_control: REPLAY_CONTROL_HOTKEY.load(Ordering::SeqCst),
     }
 }
 
-// Must match normalizeHotkeys: each key valid for its action and all five different.
+// Must match normalizeHotkeys: each key valid for its action and all six different.
 fn validate_hotkeys(scoreboard: u32, keys: ShortcutKeys) -> Result<(), String> {
     for (name, key) in [
         ("shop", keys.shop),
         ("global chat", keys.chat_global),
         ("team chat", keys.chat_team),
-        ("replay console", keys.replay),
+        ("replay display", keys.replay),
+        ("replay control", keys.replay_control),
     ] {
         if !is_bindable_hotkey(key) {
             return Err(format!("Unsupported {name} hotkey {key:#04x}"));
@@ -126,15 +130,22 @@ fn validate_hotkeys(scoreboard: u32, keys: ShortcutKeys) -> Result<(), String> {
     if !is_bindable_scoreboard_hotkey(scoreboard) {
         return Err(format!("Unsupported scoreboard hotkey {scoreboard:#04x}"));
     }
-    let all = [keys.shop, scoreboard, keys.chat_global, keys.chat_team, keys.replay];
+    let all = [keys.shop, scoreboard, keys.chat_global, keys.chat_team, keys.replay, keys.replay_control];
     if all.iter().enumerate().any(|(index, key)| all[..index].contains(key)) {
-        return Err("The shop, scoreboard, chat and replay console hotkeys need different keys".into());
+        return Err("The shop, scoreboard, chat and replay hotkeys need different keys".into());
     }
     Ok(())
 }
 
 #[tauri::command]
-fn set_hotkeys(shop: u32, scoreboard: u32, chat_global: u32, chat_team: u32, replay: u32) -> Result<(), String> {
+fn set_hotkeys(
+    shop: u32,
+    scoreboard: u32,
+    chat_global: u32,
+    chat_team: u32,
+    replay: u32,
+    replay_control: u32,
+) -> Result<(), String> {
     validate_hotkeys(
         scoreboard,
         ShortcutKeys {
@@ -142,6 +153,7 @@ fn set_hotkeys(shop: u32, scoreboard: u32, chat_global: u32, chat_team: u32, rep
             chat_global,
             chat_team,
             replay,
+            replay_control,
         },
     )?;
     SHOP_HOTKEY.store(shop, Ordering::SeqCst);
@@ -149,6 +161,7 @@ fn set_hotkeys(shop: u32, scoreboard: u32, chat_global: u32, chat_team: u32, rep
     CHAT_GLOBAL_HOTKEY.store(chat_global, Ordering::SeqCst);
     CHAT_TEAM_HOTKEY.store(chat_team, Ordering::SeqCst);
     REPLAY_HOTKEY.store(replay, Ordering::SeqCst);
+    REPLAY_CONTROL_HOTKEY.store(replay_control, Ordering::SeqCst);
     Ok(())
 }
 
@@ -1250,6 +1263,8 @@ fn overlay_shortcut(vk: u32, keys: ShortcutKeys) -> Option<&'static str> {
         Some("chat-team")
     } else if vk == keys.replay {
         Some("replay")
+    } else if vk == keys.replay_control {
+        Some("replay-control")
     } else if vk == keys.shop {
         Some("shop")
     } else {
@@ -1684,6 +1699,7 @@ mod hotkey_tests {
         chat_global: 0x59,
         chat_team: 0x55,
         replay: 0x75,
+        replay_control: 0x76,
     };
 
     #[test]
@@ -1700,7 +1716,8 @@ mod hotkey_tests {
         assert_eq!(overlay_shortcut(0x59, DEFAULT_KEYS), Some("chat-global"));
         assert_eq!(overlay_shortcut(0x55, DEFAULT_KEYS), Some("chat-team"));
         assert_eq!(overlay_shortcut(0x42, DEFAULT_KEYS), Some("shop"));
-        assert_eq!(overlay_shortcut(0x75, DEFAULT_KEYS), Some("replay"), "F6 toggles the replay console");
+        assert_eq!(overlay_shortcut(0x75, DEFAULT_KEYS), Some("replay"), "F6 cycles the replay bar");
+        assert_eq!(overlay_shortcut(0x76, DEFAULT_KEYS), Some("replay-control"), "F7 toggles replay control");
         assert_eq!(overlay_shortcut(0x72, DEFAULT_KEYS), None, "F3 stays the game's debug screen");
         assert_eq!(overlay_shortcut(0x31, DEFAULT_KEYS), None);
         let moved = ShortcutKeys {
@@ -1708,8 +1725,10 @@ mod hotkey_tests {
             chat_global: 0x54,
             chat_team: 0x59,
             replay: 0x76,
+            replay_control: 0x77,
         };
-        assert_eq!(overlay_shortcut(0x76, moved), Some("replay"), "F7 as the replay key");
+        assert_eq!(overlay_shortcut(0x76, moved), Some("replay"), "F7 as the replay display key");
+        assert_eq!(overlay_shortcut(0x77, moved), Some("replay-control"), "F8 as the replay control key");
         assert_eq!(overlay_shortcut(0x75, moved), None, "F6 once the replay key moved");
         assert_eq!(overlay_shortcut(0x74, moved), Some("shop"), "F5 as the shop key");
         assert_eq!(overlay_shortcut(0x42, moved), None, "B once the shop moved to F5");
@@ -1741,8 +1760,8 @@ mod hotkey_tests {
     }
 
     #[test]
-    fn all_five_hotkeys_must_be_valid_and_different() {
-        assert!(validate_hotkeys(0x14, DEFAULT_KEYS).is_ok(), "B, CapsLock, Y, U and F6");
+    fn all_six_hotkeys_must_be_valid_and_different() {
+        assert!(validate_hotkeys(0x14, DEFAULT_KEYS).is_ok(), "B, CapsLock, Y, U, F6 and F7");
         assert!(
             validate_hotkeys(
                 0x14,
@@ -1763,6 +1782,15 @@ mod hotkey_tests {
         assert!(
             validate_hotkeys(0x14, ShortcutKeys { replay: 0x14, ..DEFAULT_KEYS }).is_err(),
             "CapsLock cannot be the replay key"
+        );
+        assert!(
+            validate_hotkeys(0x14, ShortcutKeys { replay_control: 0x75, ..DEFAULT_KEYS }).is_err(),
+            "replay display and control on one key"
+        );
+        assert!(validate_hotkeys(0x76, DEFAULT_KEYS).is_err(), "the scoreboard on the replay control key");
+        assert!(
+            validate_hotkeys(0x14, ShortcutKeys { replay_control: 0x52, ..DEFAULT_KEYS }).is_err(),
+            "R is the shop's"
         );
         assert!(validate_hotkeys(0x42, DEFAULT_KEYS).is_err(), "the scoreboard on the shop key");
         assert!(validate_hotkeys(0x59, DEFAULT_KEYS).is_err(), "the scoreboard on the global chat key");

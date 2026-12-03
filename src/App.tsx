@@ -28,7 +28,7 @@ import { winPanelRosterFromHud } from "./features/winpanel/presentation";
 import { TeamSelect } from "./features/teamselect/TeamSelect";
 import { selectTeamSelect } from "./features/teamselect/presentation";
 import { useTeamSelectFeature } from "./features/teamselect/useTeamSelectFeature";
-import { REPLAY_TOO_FAST_TEXT, replayLineAgeMs, replayPlayerRows, selectReplayMode } from "./features/replay/model";
+import { INITIAL_REPLAY_BAR, REPLAY_TOO_FAST_TEXT, replayBarStep, replayLineAgeMs, replayPlayerRows, selectReplayMode, type ReplayBarInput, type ReplayBarState } from "./features/replay/model";
 import { useReplayFeature } from "./features/replay/useReplayFeature";
 import { useReplayHighlights } from "./features/replay/useReplayHighlights";
 import { catalogQuery, replayCatalog, replayCommandLabel, replayLoad, replayPin, replayUnpin } from "./features/replay/commands";
@@ -58,7 +58,7 @@ import { createPreviewGameForegroundSource, foregroundLoss, subscribeGameForegro
 import { DEFAULT_AUDIO_SETTINGS } from "./platform/audioSettings";
 import { DEFAULT_OVERLAY_SETTINGS, shouldAutoEnableOverlay } from "./platform/overlaySettings";
 import { createSettingsStore, type AppSettings } from "./platform/settings";
-import { DEFAULT_HOTKEYS } from "./platform/hotkeys";
+import { DEFAULT_HOTKEYS, hotkeyLabel, isTypableHotkey, type HotkeyCode } from "./platform/hotkeys";
 import { useWorldBlur } from "./platform/backdrop";
 import { useClockSelector } from "./shared/clock";
 import type { HudSceneSelf } from "./mocks/hudScenes";
@@ -214,12 +214,14 @@ function App({ harness }: AppProps) {
   const [chatKeys, setChatKeys] = useState<readonly string[]>(() => [DEFAULT_HOTKEYS.chatGlobal, DEFAULT_HOTKEYS.chatTeam]);
   const shopAvailableRef = useRef(false);
   const connectionLiveRef = useRef(false);
-  // The demo replay bar (design 11-07-demo-replay-slui §12, CS2 DemoToggleUI): its key cycles minimal -> full -> hidden
-  // on a replay server only. The full bar (the console) takes the mouse and keyboard like the shop.
-  const [replayConsoleOpen, setReplayConsoleOpen] = useState(false);
-  const replayConsoleOpenRef = useRef(false);
-  const [replayBarHidden, setReplayBarHidden] = useState(false);
-  const replayBarHiddenRef = useRef(false);
+  // The demo replay bar on a replay server only (design 11-07-demo-replay-slui §12; task 12-03-replay-input-control):
+  // the display key cycles minimal -> full -> hidden, the control key hands the mouse and keyboard to the full bar and
+  // back (like the shop) without changing what shows.
+  const [replayBar, setReplayBar] = useState<ReplayBarState>(INITIAL_REPLAY_BAR);
+  const replayBarRef = useRef<ReplayBarState>(INITIAL_REPLAY_BAR);
+  const [replayControlKey, setReplayControlKey] = useState<HotkeyCode>(DEFAULT_HOTKEYS.replayControl);
+  // The two replay keys as bound now, read by the shortcut handler (a letter key pressed in a text field is typing).
+  const replayKeysRef = useRef({ replay: DEFAULT_HOTKEYS.replay, replayControl: DEFAULT_HOTKEYS.replayControl });
   const [replayCatalogOpen, setReplayCatalogOpen] = useState(false);
   const replayModeRef = useRef(false);
   const replayHeldForegroundRef = useRef(false);
@@ -260,13 +262,16 @@ function App({ harness }: AppProps) {
     overlayController.log(`shop closed: ${reason}${detail ? ` (${detail})` : ""}`);
     setShopOpen(false);
   }, [overlayController]);
-  // Every close of the replay console goes through here, so the log names its reason (idempotent, like the shop's).
-  const closeReplayConsole = useCallback((reason: string) => {
-    if (!replayConsoleOpenRef.current) return;
-    replayConsoleOpenRef.current = false;
-    overlayController.log(`replay console closed: ${reason}`);
-    setReplayConsoleOpen(false);
+  // Every change of the demo bar's display or control goes through here, so the log names its reason (releasing is
+  // idempotent, like closing the shop).
+  const stepReplayBar = useCallback((input: ReplayBarInput) => {
+    const { state, log } = replayBarStep(replayBarRef.current, input);
+    if (log !== null) overlayController.log(log);
+    if (state === replayBarRef.current) return;
+    replayBarRef.current = state;
+    setReplayBar(state);
   }, [overlayController]);
+  const releaseReplayControl = useCallback((reason: string) => stepReplayBar({ type: "release", reason }), [stepReplayBar]);
 
   const handleEvent = useCallback((event: SlgoEvent) => {
     const wallMs = Date.now();
@@ -396,9 +401,11 @@ function App({ harness }: AppProps) {
       if (!active) return;
       setShopVolume(settings.audio.shopVolume);
       setOverlaySettings(settings.overlay);
-      const { shop, scoreboard, chatGlobal, chatTeam, replay } = settings.hotkeys;
-      const hotkeys = `shop ${shop}, scoreboard ${scoreboard}, global chat ${chatGlobal}, team chat ${chatTeam}, replay ${replay}`;
+      const { shop, scoreboard, chatGlobal, chatTeam, replay, replayControl } = settings.hotkeys;
+      const hotkeys = `shop ${shop}, scoreboard ${scoreboard}, global chat ${chatGlobal}, team chat ${chatTeam}, replay ${replay}, replay control ${replayControl}`;
       setChatKeys((current) => current[0] === chatGlobal && current[1] === chatTeam ? current : [chatGlobal, chatTeam]);
+      setReplayControlKey(replayControl);
+      replayKeysRef.current = { replay, replayControl };
       void overlayController.setHotkeys(settings.hotkeys)
         .then(() => {
           if (hotkeys !== loggedHotkeys) overlayController.log(`hotkeys ${hotkeys}`);
@@ -422,11 +429,11 @@ function App({ harness }: AppProps) {
   useEffect(() => overlayState.subscribe((state) => {
     if (state.enabled) return;
     closeShopFor("overlay-disabled");
-    closeReplayConsole("overlay disabled");
+    releaseReplayControl("overlay disabled");
     chatFeature.close("unavailable");
     teamSelectFeature.release();
     setMinimapOptions((current) => current.alternateZoomActive ? { ...current, alternateZoomActive: false } : current);
-  }), [overlayState, closeShopFor, closeReplayConsole, chatFeature.close, teamSelectFeature.release]);
+  }), [overlayState, closeShopFor, releaseReplayControl, chatFeature.close, teamSelectFeature.release]);
 
   const [overlayEnabled, setOverlayEnabled] = useState(false);
   useEffect(() => {
@@ -559,36 +566,32 @@ function App({ harness }: AppProps) {
       }
       return;
     }
-    // The replay bar key: only on a replay server (R18); cycles minimal -> full (over the focused game) -> hidden ->
-    // minimal like CS2's Shift+F2. A press while a text field has the focus is typing (the hook cannot tell).
-    if (shortcut === "replay") {
+    // The demo bar's keys, only on a replay server (R18): the display key cycles minimal -> full -> hidden (CS2's
+    // Shift+F2 cycle) and never takes the mouse; the control key takes it over the focused game (showing the full bar)
+    // and gives it back (task 12-03-replay-input-control). A letter key pressed while a text field has the focus is
+    // typing (the hook cannot tell).
+    if (shortcut === "replay" || shortcut === "replay-control") {
       if (!replayModeRef.current) {
-        overlayController.log("replay key ignored: not on a replay server");
+        overlayController.log(`${shortcut} key ignored: not on a replay server`);
         return;
       }
-      if (replayConsoleOpenRef.current) {
-        const typing = document.activeElement instanceof HTMLElement && document.activeElement.closest("input, textarea, select, [contenteditable]") !== null;
-        if (typing) return;
-        closeReplayConsole("replay key");
-        overlayController.log("replay bar hidden");
-        replayBarHiddenRef.current = true;
-        setReplayBarHidden(true);
+      const control = replayBarRef.current.control;
+      // Only a letter can be typed: an F-key in a text field (the camera panel's rename or number field) still acts.
+      const code = shortcut === "replay" ? replayKeysRef.current.replay : replayKeysRef.current.replayControl;
+      const typing = control && isTypableHotkey(code) && document.activeElement instanceof HTMLElement
+        && document.activeElement.closest("input, textarea, select, [contenteditable]") !== null;
+      if (typing) return;
+      if (shortcut === "replay") {
+        stepReplayBar({ type: "display-key" });
         return;
       }
-      if (replayBarHiddenRef.current) {
-        overlayController.log("replay bar minimal");
-        replayBarHiddenRef.current = false;
-        setReplayBarHidden(false);
+      const canTake = (gameForeground ?? true) && connectionLiveRef.current;
+      if (!control && !canTake) {
+        overlayController.log(`replay-control key ignored: game foreground ${gameForeground}, session live ${connectionLiveRef.current}`);
         return;
       }
-      if (!(gameForeground ?? true) || !connectionLiveRef.current) {
-        overlayController.log(`replay key ignored: game foreground ${gameForeground}, session live ${connectionLiveRef.current}`);
-        return;
-      }
-      closeShopFor("replay-key");
-      overlayController.log("replay console opened");
-      replayConsoleOpenRef.current = true;
-      setReplayConsoleOpen(true);
+      if (!control) closeShopFor("replay-key");
+      stepReplayBar({ type: "control-key", canTake });
       return;
     }
     // Replay servers replay the recorded chat and refuse chat.send: the chat keys open nothing there.
@@ -626,7 +629,7 @@ function App({ harness }: AppProps) {
       overlayController.log(`chat key release unknown: ${error instanceof Error ? error.message : String(error)}`);
       released();
     });
-  }), [overlayController, closeShopFor, closeReplayConsole, chatFeature.close, chatFeature.open]);
+  }), [overlayController, closeShopFor, stepReplayBar, chatFeature.close, chatFeature.open]);
 
   useEffect(() => {
     if (!debug || !debugOptions) return undefined;
@@ -718,11 +721,12 @@ function App({ harness }: AppProps) {
   // Replay mode (R18's one switch): this connection received a replay.state. Nothing replay-specific exists without it.
   const replayMode = selectReplayMode(replayFeature.state);
   replayModeRef.current = replayMode;
-  const replayConsoleShown = replayMode && replayConsoleOpen && sessionLive && !inputBlocked;
+  // The full bar holds the mouse and keyboard (control implies the full bar, replayBarStep).
+  const replayControlShown = replayMode && replayBar.control && sessionLive && !inputBlocked;
   // What the bar shows (null: none, the match-server overlay); the root's data-replay-bar lifts the bottom HUD.
-  const replayBarMode = !replayMode || !sessionLive || replayBarHidden ? null : replayConsoleShown ? "full" as const : "minimal" as const;
+  const replayBarMode = !replayMode || !sessionLive || replayBar.display === "hidden" ? null : replayBar.display;
   const overlayInteractive = sessionLive && !inputBlocked
-    && ((shopOpen && shopAvailable) || chatOpen || scoreboardMode === "cursor" || (teamSelectShown && overGame) || replayConsoleShown);
+    && ((shopOpen && shopAvailable) || chatOpen || scoreboardMode === "cursor" || (teamSelectShown && overGame) || replayControlShown);
   const wasChatOpenRef = useRef(false);
   // Diagnostics: every close, including a send and a session change.
   useEffect(() => {
@@ -807,29 +811,26 @@ function App({ harness }: AppProps) {
     if (chatOpenRef.current) handleChatClose("unavailable", "input blocked");
     teamSelectFeature.release();
   }, [closeShopFor, handleChatClose, inputBlocked, teamSelectFeature.release]);
-  // The replay console closes with replay mode, the session or input (blocked: RA `demo` remains for admins).
+  // Control ends with replay mode, the session or input (blocked: RA `demo` remains for admins); the display stays.
   useEffect(() => {
-    if (!replayConsoleOpen) return;
-    if (!replayMode) closeReplayConsole("left replay mode");
-    else if (!sessionLive) closeReplayConsole("session not live");
-    else if (inputBlocked) closeReplayConsole("input blocked");
-  }, [closeReplayConsole, inputBlocked, replayConsoleOpen, replayMode, sessionLive]);
-  // Entering replay mode closes an open chat: replay servers take no chat input. Leaving it forgets the hidden bar.
+    if (!replayBar.control) return;
+    if (!replayMode) releaseReplayControl("left replay mode");
+    else if (!sessionLive) releaseReplayControl("session not live");
+    else if (inputBlocked) releaseReplayControl("input blocked");
+  }, [inputBlocked, releaseReplayControl, replayBar.control, replayMode, sessionLive]);
+  // Entering replay mode closes an open chat: replay servers take no chat input. Leaving it resets the bar (minimal).
   useEffect(() => {
     if (replayMode && chatOpenRef.current) handleChatClose("unavailable", "replay server");
-    if (!replayMode && replayBarHiddenRef.current) {
-      replayBarHiddenRef.current = false;
-      setReplayBarHidden(false);
-    }
-  }, [handleChatClose, replayMode]);
-  // The catalog lives in the console: it closes with it, and opens with it while nothing is loaded.
+    if (!replayMode) stepReplayBar({ type: "reset" });
+  }, [handleChatClose, replayMode, stepReplayBar]);
+  // The catalog exists only under control: it closes when control ends, and opens with it while nothing is loaded.
   useEffect(() => {
-    if (!replayConsoleShown && replayCatalogOpen) setReplayCatalogOpen(false);
-  }, [replayCatalogOpen, replayConsoleShown]);
+    if (!replayControlShown && replayCatalogOpen) setReplayCatalogOpen(false);
+  }, [replayCatalogOpen, replayControlShown]);
   const replayIdle = replayMode && replayFeature.state.current?.state.demo === null;
   useEffect(() => {
-    if (replayConsoleShown && replayIdle) setReplayCatalogOpen(true);
-  }, [replayConsoleShown, replayIdle]);
+    if (replayControlShown && replayIdle) setReplayCatalogOpen(true);
+  }, [replayControlShown, replayIdle]);
   // A team.menu that arrived before the plugin saw the smaller feature list is dropped too, so reclaiming the feature
   // never shows a stale session: the plugin sends the current one when `team-select` is declared again.
   const teamMenuHeld = teamSelectFeature.state.menu !== null;
@@ -850,14 +851,14 @@ function App({ harness }: AppProps) {
     if (lost) closeShopFor("foreground", toGame ? "game" : "another window");
   }, [closeShopFor, foreground, shopOpen]);
   useEffect(() => {
-    if (!replayConsoleOpen) {
+    if (!replayBar.control) {
       replayHeldForegroundRef.current = false;
       return;
     }
     const { held, lost, toGame } = foregroundLoss(replayHeldForegroundRef.current, foreground);
     replayHeldForegroundRef.current = held;
-    if (lost) closeReplayConsole(`foreground (${toGame ? "game" : "another window"})`);
-  }, [closeReplayConsole, foreground, replayConsoleOpen]);
+    if (lost) releaseReplayControl(`foreground (${toGame ? "game" : "another window"})`);
+  }, [foreground, releaseReplayControl, replayBar.control]);
   useEffect(() => {
     if (!chatOpen) {
       chatHeldForegroundRef.current = false;
@@ -1017,7 +1018,9 @@ function App({ harness }: AppProps) {
   }, [catalogRevision, queryReplayCatalog]);
   const toggleReplayCatalog = useCallback(() => setReplayCatalogOpen((open) => !open), []);
   const closeReplayCatalog = useCallback(() => setReplayCatalogOpen(false), []);
-  const leaveReplayConsole = useCallback(() => closeReplayConsole("escape"), [closeReplayConsole]);
+  const releaseReplayEscape = useCallback(() => releaseReplayControl("escape"), [releaseReplayControl]);
+  // The full bar without control tells how to take it (the lowest status line).
+  const replayIdleHint = replayBarMode === "full" && !replayControlShown ? `按 ${hotkeyLabel(replayControlKey)} 操作回放` : null;
   const loadReplay = useCallback((matchId: string) => handleReplayCommand(replayLoad(matchId)), [handleReplayCommand]);
   const pinReplay = useCallback((matchId: string, reason: string) => handleReplayCommand(replayPin(matchId, reason)), [handleReplayCommand]);
   const unpinReplay = useCallback((matchId: string) => handleReplayCommand(replayUnpin(matchId)), [handleReplayCommand]);
@@ -1027,7 +1030,8 @@ function App({ harness }: AppProps) {
   const replayCamera = replayFeature.state.camera;
   const replayDemo = replayFeature.state.current?.state.demo ?? null;
   const replayPovSlot = replayFeature.state.current?.state.pov_slot ?? null;
-  const cameraPanelShown = replayBarMode === "full" && !replayCatalogOpen && replayDemo !== null
+  const replayCatalogShown = replayBarMode === "full" && replayControlShown && replayCatalogOpen;
+  const cameraPanelShown = replayBarMode === "full" && !replayCatalogShown && replayDemo !== null
     && replayCamera !== null && replayCamera.match_id === replayDemo.match_id;
   // The key selection belongs to one recording's shots (kept by time): another recording starts without one.
   const cameraMatchId = replayDemo?.match_id ?? null;
@@ -1124,15 +1128,15 @@ function App({ harness }: AppProps) {
           onDiagnostic={overlayController.log}
         />
         {replayBarMode !== null ? (
-          <ReplayController mode={replayBarMode} replay={replayFeature.state} hud={hud} catalogOpen={replayCatalogOpen}
-            highlights={replayHighlights} commandWaitMs={replayCommandWaitMs} onCommand={handleReplayCommand} onToggleCatalog={toggleReplayCatalog} onLeaveFull={leaveReplayConsole}
-            cameraMarks={cameraMarks} />
+          <ReplayController mode={replayBarMode} interactive={replayControlShown} replay={replayFeature.state} hud={hud} catalogOpen={replayCatalogShown}
+            highlights={replayHighlights} commandWaitMs={replayCommandWaitMs} onCommand={handleReplayCommand} onToggleCatalog={toggleReplayCatalog} onRelease={releaseReplayEscape}
+            idleHint={replayIdleHint} cameraMarks={cameraMarks} />
         ) : null}
         {cameraPanelShown && replayCamera && replayDemo ? (
           <ReplayCameraPanel camera={replayCamera} durationMs={replayDemo.duration_ms} players={cameraPlayers} povSlot={replayPovSlot}
-            selectedKeyAtMs={cameraKeyAtMs} onSelectKey={setCameraKeyAtMs} onCommand={handleCameraCommand} />
+            selectedKeyAtMs={cameraKeyAtMs} onSelectKey={setCameraKeyAtMs} onCommand={handleCameraCommand} interactive={replayControlShown} />
         ) : null}
-        {replayBarMode === "full" && replayCatalogOpen ? (
+        {replayCatalogShown ? (
           <ReplayCatalogPanel catalog={replayCatalogState} pending={replayFeature.state.pending}
             playingMatchId={replayFeature.state.current?.state.demo?.match_id ?? null}
             onFilters={replayFeature.setFilters} onQuery={queryReplayCatalog} onLoad={loadReplay} onPin={pinReplay} onUnpin={unpinReplay}

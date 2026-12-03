@@ -98,8 +98,10 @@
   height: 96px;
 }
 
-.replay-canvas[data-mode="full"] .replay-contents,
-.replay-canvas[data-mode="full"] .replay-popup {
+/* Only under control (the replay control key): the full bar shown without it takes no pointer, like the click-through
+   overlay window in Tauri. */
+.replay-canvas[data-mode="full"]:not([data-passive]) .replay-contents,
+.replay-canvas[data-mode="full"]:not([data-passive]) .replay-popup {
   pointer-events: auto;
 }
 

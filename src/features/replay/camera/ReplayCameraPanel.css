@@ -50,6 +50,12 @@
   pointer-events: auto;
 }
 
+/* Control with the game (the replay control key): the panel stays on screen and takes no pointer, like the
+   click-through overlay window in Tauri. */
+.replay-campanel[data-passive] {
+  pointer-events: none;
+}
+
 :where(.replay-campanel) button,
 :where(.replay-campanel) input {
   font: inherit;

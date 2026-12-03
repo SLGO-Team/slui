@@ -11,7 +11,7 @@ import {
   type SteamIdentity,
   type SteamIdentityProof,
 } from "../contracts";
-import { DEFAULT_HOTKEYS, HOTKEY_ACTIONS, hotkeyFromEvent, hotkeyVirtualKey, normalizeHotkeys, type HotkeySettings } from "./hotkeys";
+import { DEFAULT_HOTKEYS, HOTKEY_ACTIONS, hotkeyFromEvent, hotkeyVirtualKey, isTypableHotkey, normalizeHotkeys, type HotkeySettings } from "./hotkeys";
 
 export interface SteamClientIdentity {
   getCurrentUser(): Promise<SteamIdentity | null>;
@@ -44,9 +44,9 @@ export interface SlgoConnection {
   getStatus(): ConnectionStatus;
 }
 
-// The configurable chat keys (Y and U by default, as in CS2), the shop key and the demo replay console key.
-export type OverlayShortcut = "chat-global" | "chat-team" | "shop" | "replay";
-const OVERLAY_SHORTCUTS: readonly string[] = ["chat-global", "chat-team", "shop", "replay"] satisfies readonly OverlayShortcut[];
+// The configurable chat keys (Y and U by default, as in CS2), the shop key and the demo bar's display and control keys.
+export type OverlayShortcut = "chat-global" | "chat-team" | "shop" | "replay" | "replay-control";
+const OVERLAY_SHORTCUTS: readonly string[] = ["chat-global", "chat-team", "shop", "replay", "replay-control"] satisfies readonly OverlayShortcut[];
 
 /** The shortcut a key opens, matched like the Rust hook's `overlay_shortcut`. */
 export function overlayShortcutFor(code: string | null, hotkeys: HotkeySettings): OverlayShortcut | null {
@@ -54,6 +54,7 @@ export function overlayShortcutFor(code: string | null, hotkeys: HotkeySettings)
   if (code === hotkeys.chatGlobal) return "chat-global";
   if (code === hotkeys.chatTeam) return "chat-team";
   if (code === hotkeys.replay) return "replay";
+  if (code === hotkeys.replayControl) return "replay-control";
   return code === hotkeys.shop ? "shop" : null;
 }
 
@@ -134,12 +135,12 @@ export function createOverlayWindowController(): OverlayWindowController {
     async setHotkeys(next) {
       const normalized = normalizeHotkeys(next);
       const keys = HOTKEY_ACTIONS.map((action) => hotkeyVirtualKey(normalized[action]));
-      const [shop, scoreboard, chatGlobal, chatTeam, replay] = keys;
+      const [shop, scoreboard, chatGlobal, chatTeam, replay, replayControl] = keys;
       if (keys.includes(null)) throw new Error(`Unsupported hotkeys ${HOTKEY_ACTIONS.map((action) => normalized[action]).join(" / ")}`);
       hotkeys = normalized;
       if (!isTauri) return;
       const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("set_hotkeys", { shop, scoreboard, chatGlobal, chatTeam, replay });
+      await invoke("set_hotkeys", { shop, scoreboard, chatGlobal, chatTeam, replay, replayControl });
     },
     async setScoreboardCapture(capture) {
       scoreboardCapture = capture;
@@ -211,8 +212,11 @@ export function createOverlayWindowController(): OverlayWindowController {
       let active = true;
       const onKeyDown = (event: KeyboardEvent) => {
         if (!active || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
-        if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]")) return;
-        const shortcut = overlayShortcutFor(hotkeyFromEvent(event), hotkeys);
+        const code = hotkeyFromEvent(event);
+        // A letter in a text field is typing; an F-key there is still a shortcut, as the Rust hook reports it too.
+        if (code !== null && isTypableHotkey(code) && event.target instanceof HTMLElement
+          && event.target.closest("input, textarea, select, [contenteditable]")) return;
+        const shortcut = overlayShortcutFor(code, hotkeys);
         if (!shortcut) return;
         event.preventDefault();
         // While the overlay holds the foreground (the open shop), keys reach this page
