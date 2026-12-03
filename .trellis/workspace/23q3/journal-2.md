@@ -49,3 +49,25 @@ minimap-visual-audit stopped at map-blend a=0 offHue on this PC in pre- and post
 ### Status
 
 [OK] **Completed**
+
+
+## Session 88: 回放运镜面板
+<!-- trellis-session: v=2 fp=ca62300ad4e3c15c -->
+
+**Date**: 2026-12-03
+**Task**: 回放运镜面板
+**Branch**: `feat/replay-camera-panel`
+
+### Summary
+
+SLUI 回放运镜面板：右侧停靠的镜头面板（标签、镜头视角、类型/朝向/目标/预设/投掷物、关键帧表与行尾菜单、拖动或输入的数值编辑、打关键帧/预览/显示轨迹），时间轴关键帧竖线与覆盖条，小地图镜头折线与带序号菱形关键帧；对 fake-plugin --replay 逐项联调通过；spec cs2-visual-replication §17、minimap 补规则。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `8e4c0f4` | feat(replay): camera panel, timeline key marks and minimap camera path |
+
+### Status
+
+[OK] **Completed**
