@@ -93,6 +93,15 @@ const enter = (event = stateEvent, at = T0) => replayReducer(replayReducer(live,
 }
 
 {
+  // replay.camera: the latest one is kept for the camera panel; a baseline drops it (the sidecar replays it after).
+  const cameraEvent = fixture("replay-camera.example.json");
+  assert.ok(REPLAY_EVENT_TYPES.has("replay.camera"));
+  const state = replayReducer(enter(), { type: "event", event: cameraEvent, receivedAtMs: T0 + 1 });
+  assert.equal(state.camera, cameraEvent.payload);
+  assert.equal(replayReducer(state, { type: "event", event: baseline, receivedAtMs: T0 + 2 }).camera, null, "a baseline drops the camera state");
+}
+
+{
   // Match servers: every event a match server sends leaves the replay state empty.
   let state = live;
   for (const name of ["match-snapshot.example.json", "hud-killfeed.example.json", "hud-messages.example.json", "round-result.example.json", "scoreboard-snapshot.example.json", "command-result.example.json"]) {

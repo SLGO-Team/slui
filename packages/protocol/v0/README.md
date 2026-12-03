@@ -105,6 +105,7 @@ Payload schemas:
 | sidecar -> client | `instance.ended` | Why the instance ended; the last frame before the 4003 close |
 | sidecar -> client | `replay.state` | Demo replay server: the loaded recording, timeline, playback and the viewer's point of view |
 | sidecar -> client | `replay.catalog` | Demo replay server: one page of recordings answering `command.replay.catalog` |
+| sidecar -> client | `replay.camera` | Demo replay server: the recording's camera shots, the viewer's selection and camera view |
 | client -> sidecar | `command.replay.catalog` | Ask for a page of the recording catalog |
 | client -> sidecar | `command.replay.load` | Load a recording |
 | client -> sidecar | `command.replay.unload` | Unload the current recording |
@@ -112,6 +113,7 @@ Payload schemas:
 | client -> sidecar | `command.replay.pov` | Watch a recorded player in first person, or return to the free camera |
 | client -> sidecar | `command.replay.pin` | Keep a recording beyond the retention period |
 | client -> sidecar | `command.replay.unpin` | Remove a recording's pin |
+| client -> sidecar | `command.replay.camera` | Edit, preview or watch through a camera shot |
 
 The shop and chat payloads intentionally remain plugin-defined. SLUI must not
 reimplement their permissions or success rules.
@@ -592,6 +594,129 @@ Clients throttle seeks while the timeline is dragged (send on release, or at
 most 4 per second): the sidecar's per-player command rate limit applies. A
 sidecar connected to a plugin without demo replay answers these commands
 itself with `rejected`, reason `unsupported`.
+
+### Replay camera
+
+Server-side camera work on the replay server (the plugin's `demo cam ...`,
+its keybinds and this panel are three entries to one service). A recording
+has up to `MAX_REPLAY_CAMERA_SHOTS` (32) named **shots**, kept in a camera
+file next to the recording and shared by every viewer; each viewer has their
+own selected shot and may watch through one (camera view). The plugin
+evaluates a shot as a pure function of recording time and is the authority
+for every rule; SLUI shows and edits.
+
+`replay.camera`: snapshot, one recipient per publish, cached per recipient and
+replayed after the baseline right after `replay.state`, `round_id: null`.
+Nothing in it ages (times are recording positions, not durations), so
+`sent_at` is optional and a replayed copy is unchanged. Payload `{ match_id,
+loading, tracks_loading, save_failed, path_display, selected, viewing, shots }`,
+all required; every object rejects unknown fields:
+
+- `match_id`: the loaded recording, or `null` with nothing loaded (then
+  `shots` is empty and `selected` / `viewing` are `null`).
+- `loading`: the camera file is still being read; `shots` is empty and edits
+  are rejected until it is `false`.
+- `tracks_loading`: the player tracks are still being built; shots that
+  follow, orbit or look at a player run unsmoothed until then.
+- `save_failed`: the latest save of the camera file failed (the plugin keeps
+  retrying).
+- `path_display`: the in-game path display (spheres along the shots), one
+  switch for the whole server.
+- `selected`: this viewer's selected shot; `viewing`: the shot this viewer
+  watches through, else `null` (then `replay.state.pov_slot` says first person
+  or free camera). Both name a shot of `shots` exactly.
+- `shots`: each `{ name, position, aim, keys, preview_path }`. `name`: 1-16
+  of `A-Z a-z 0-9 _ -`, not `free`, `all`, `here` or `now` in any case
+  (`isReplayCameraName`), unique ignoring case.
+
+`position` (where the camera is) by `kind`:
+
+| `kind` | Fields | Meaning |
+|---|---|---|
+| `path` | none | The keyframes |
+| `follow` | `slot`, `back`, `up`, `side`, `tau`, `preset`, `throws`, `throw_speed` | Offset from recorded player `slot`: `back` behind, `up` above their eyes, `side` to their right (metres, +/-50), turned with their heading, smoothed with time constant `tau` (0-5 s) |
+| `mount` | same as `follow` | Fixed in the player's view frame (heading and pitch), never smoothed (`tau` 0): the gun camera |
+| `orbit` | `center`, `radius` (0.1-100 m), `period` (s per turn, 0.1-600 in magnitude, negative = the other way), `height` (+/-50 m), `t0_ms` (phase 0), `tau` | Circles `center` |
+
+`preset` is the last preset applied (`REPLAY_CAMERA_PRESETS`: `shoulder`,
+`behind`, `side`, `front`, `top` follow; `gun`, `gunback` mount), shown only,
+or `null`. `throws`: the camera flies with the player's thrown projectiles,
+playback at `throw_speed` meanwhile (0 = unchanged, else 0.25-4).
+
+`aim` (where it looks) by `kind`: `path` (the keyframe angles; only on a
+`path` shot), `look_at` with `target`, `target_heading` with `pitch` (the
+followed player's heading at a fixed pitch), `target_view` with `reverse`
+(the followed player's view, or looking back at them; only `follow` /
+`mount`). A **target** is `{ kind: "slot", slot }` (a recorded player's head),
+`{ kind: "object", object: "pickup" | "projectile", serial }` (1-65535, the
+recording's serial) or `{ kind: "point", x, y, z }`.
+
+`keys` (at most `MAX_REPLAY_CAMERA_KEYS`, 256, ordered by `at_ms`): `{ at_ms,
+x, y, z, yaw, pitch, interp, cut, speed }`. `at_ms` is recording time (the
+`replay.state` timeline); `x, y, z` the camera's eye in world metres (Unity
+axes, as the minimap's, +/-5000); `yaw` in `[0, 360)` (0 toward +Z, 90 toward
++X); `pitch` +/-88, up positive; `interp` (`smooth`, `linear`, `hold`) shapes
+the segment to the next key; `cut` cuts to this key when playback reaches it;
+`speed` sets the playback speed from this key on (0.25-4) or is `null`. Any
+shot may carry keys (they survive switching to another kind), only a `path`
+shot uses them. A shot's time span on the timeline is its first and last
+key; other kinds have none.
+
+`preview_path` (at most `MAX_REPLAY_CAMERA_PATH_POINTS`, 200, ordered by
+`at_ms`): `{ at_ms, x, y, z }`, where the camera is, for the minimap polyline.
+A `path` shot covers its keys; other kinds the stretch the in-game path
+display draws (the next seconds from where the plugin last drew it). Empty
+when the plugin cannot place the camera (tracks still loading, a target not
+in the recording).
+
+The plugin publishes `replay.camera` to a viewer after `hello.accepted`, when
+they gain `replay`, when a recording is loaded or unloaded, when their
+selection or camera view changes, and to every viewer when the shots, the
+path display or a status flag change. Always full state.
+
+#### Camera commands
+
+`command.replay.camera` with an `action`. Every action except `create` and
+`path_display` names `shot` (matched ignoring case) and selects it for the
+sender. `index` is 0-based into that shot's `keys` as of the latest
+`replay.camera` the client received.
+
+| `action` | Fields | Effect |
+|---|---|---|
+| `create` | `name?`, `position?` (`path`, `follow`, `orbit`; default `path`) | A new shot (default name the next free `camN`), selected |
+| `select` | `shot` | Select it |
+| `rename` | `shot`, `name` | Rename (a viewer watching it keeps watching) |
+| `delete` | `shot` | Delete; its viewers return to the free camera |
+| `view` | `shot` | Watch through it (camera view); `command.replay.pov` leaves it |
+| `preview` | `shot` | Seek to 1 s before its span, watch through it, play, pause 1 s after; without a span 10 s from now |
+| `key_add` | `shot`, `interp`, `cut` | A key at the current position from the sender's free camera (replaces a key at the same time) |
+| `key_goto` | `shot`, `index` | Pause and seek to the key; a sender not in camera view is put in the free camera at the key's pose |
+| `key_step` | `shot`, `direction` (`prev` / `next`) | `key_goto` the key before / after the current position |
+| `key_set_here` | `shot`, `index` | The key takes the sender's free-camera pose |
+| `key_set_now` | `shot`, `index` | The key moves to the current position |
+| `key_set_interp` | `shot`, `index`, `interp` | |
+| `key_set_cut` | `shot`, `index`, `cut` | |
+| `key_set_speed` | `shot`, `index`, `speed` (0.25-4, or `null` for none) | |
+| `key_set_value` | `shot`, `index`, `field`, `value` | `x` / `y` / `z` (+/-5000), `yaw` (+/-720, normalised), `pitch` (+/-88), `at_ms` (an integer, clamped to the end; the keys re-sort) |
+| `key_copy` | `shot`, `index` | A copy of the key at the current position |
+| `key_delete` | `shot`, `index` | |
+| `key_clear` | `shot` | Delete every key |
+| `follow` | `shot`, `slot`, and `preset` or all of `back`, `up`, `side` (+/-50), or neither | Follow recorded player `slot`. A preset sets kind (`follow` / `mount`), offsets, `tau` and aim; offsets set only those; neither keeps a following shot's offsets and gives any other shot `behind` |
+| `throws` | `shot`, `throws`, `throw_speed?` (only with `true`; 0 or 0.25-4; omitted keeps the shot's) | Fly with the followed player's projectiles (`follow` / `mount` only) |
+| `orbit` | `shot`, `center` (a slot, or `"here"`: the sender's free-camera position), `radius?` (0.1-100), `period?` (0.1-600 in magnitude), `height?` (+/-50) | Orbit, phase 0 now, looking at the center; omitted numbers keep the shot's |
+| `aim` | `shot`, `aim`: `path`; `slot` with `slot`; `heading` with `pitch?` (+/-88; omitted keeps the shot's); `view` with `reverse`; `here` (the sender's free-camera eye); `object` (the pickup or projectile nearest the sender's crosshair within 30 m) | Set the aim |
+| `path_display` | `on` | Switch the in-game path display |
+
+The plugin's rules include: key actions only on a `path` shot; `key_add`,
+`key_set_here`, `orbit` `"here"` and `aim` `here` / `object` need the sender in
+the free camera (not first person, not camera view); `aim` `path` only on a
+`path` shot, `view` only on `follow` / `mount`, `heading` only with a player in the
+shot; `view` and `preview` refuse a shot that cannot be placed now. Each is
+answered by one `command.result` (`reason`: plugin text, shown as is). A
+command that moves playback (`key_goto`, `key_step`, `preview`) publishes the
+new `replay.state` to every viewer first; one that changes the camera state
+then publishes `replay.camera` (to every viewer when the shots or the path
+display changed, else to the sender), and only then the result.
 
 ### Replay HUD
 

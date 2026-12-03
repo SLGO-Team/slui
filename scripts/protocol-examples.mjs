@@ -39,6 +39,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
   "instance.ended": "instance-ended",
   "replay.state": "replay-state",
   "replay.catalog": "replay-catalog",
+  "replay.camera": "replay-camera",
   "command.result": "command-result",
 };
 // The route example expires in 2026-08; parse it as of a moment before that.

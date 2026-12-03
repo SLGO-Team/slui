@@ -1,0 +1,8 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-3d4e5f60",
+  "action": "key_set_speed",
+  "shot": "cam1",
+  "index": 2,
+  "speed": null
+}

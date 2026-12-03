@@ -1,0 +1,8 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-4e5f6071",
+  "action": "follow",
+  "shot": "kestrel",
+  "slot": 2,
+  "preset": "gun"
+}

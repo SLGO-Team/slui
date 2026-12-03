@@ -70,6 +70,11 @@ import {
   replayElapsedMs,
   parseCommandResult,
   parseReplayCatalog,
+  parseReplayCamera,
+  isReplayCameraName,
+  MAX_REPLAY_CAMERA_SHOTS,
+  MAX_REPLAY_CAMERA_KEYS,
+  MAX_REPLAY_CAMERA_PATH_POINTS,
   parseReplayState,
 } from "../src/contracts/index.ts";
 import {
@@ -1429,6 +1434,132 @@ console.log("contract smoke: ok");
   assert.equal(command("command.replay.catalog", { query: {} }), false, "a catalog query needs a page");
   assert.equal(command("command.replay.seek", { position_ms: 1 }), false, "an unknown replay kind");
 
+  // replay.camera (README "Replay camera"): every example parses; cross-field rules and limits.
+  for (const name of ["replay-camera.example.json", "replay-camera-idle.example.json"]) assert.equal(parseEvent(v0(name)).ok, true, `${name} parses`);
+  const camera = v0("replay-camera.example.json").payload;
+  const cameraWith = (mutate) => {
+    const payload = structuredClone(camera);
+    mutate(payload);
+    return parseReplayCamera(payload).ok;
+  };
+  const rejectsCamera = (label, mutate) => assert.equal(cameraWith(mutate), false, `replay.camera rejects ${label}`);
+  const acceptsCamera = (label, mutate) => assert.equal(cameraWith(mutate), true, `replay.camera accepts ${label}`);
+  rejectsCamera("a selection that is no shot", (c) => { c.selected = "cam9"; });
+  rejectsCamera("a viewed shot named in another case", (c) => { c.viewing = "CAM1"; });
+  rejectsCamera("names equal ignoring case", (c) => { c.shots[1].name = "CAM1"; });
+  rejectsCamera("a reserved name", (c) => { c.shots[0].name = "Free"; c.selected = "Free"; });
+  rejectsCamera("a 17-character name", (c) => { c.shots[1].name = "a".repeat(17); });
+  rejectsCamera("a name with a space", (c) => { c.shots[1].name = "cam 2"; });
+  rejectsCamera("shots without a recording", (c) => { c.match_id = null; });
+  rejectsCamera("shots while the camera file loads", (c) => { c.loading = true; });
+  rejectsCamera("keys out of order", (c) => { c.shots[0].keys.reverse(); });
+  rejectsCamera("a yaw of 360", (c) => { c.shots[0].keys[0].yaw = 360; });
+  rejectsCamera("a pitch of 89", (c) => { c.shots[0].keys[0].pitch = 89; });
+  rejectsCamera("a key speed of 0 (null means unchanged)", (c) => { c.shots[0].keys[0].speed = 0; });
+  rejectsCamera("a fractional key time", (c) => { c.shots[0].keys[0].at_ms = 58000.5; });
+  rejectsCamera("a key without cut", (c) => { delete c.shots[0].keys[0].cut; });
+  rejectsCamera("a coordinate past 5000 m", (c) => { c.shots[0].keys[0].x = 5000.5; });
+  rejectsCamera("an unknown interp", (c) => { c.shots[0].keys[0].interp = "ease"; });
+  rejectsCamera("path aim on a follow shot", (c) => { c.shots[1].aim = { kind: "path" }; });
+  rejectsCamera("target_view on an orbit", (c) => { c.shots[3].aim = { kind: "target_view", reverse: false }; });
+  rejectsCamera("a follow without throw_speed", (c) => { delete c.shots[1].position.throw_speed; });
+  rejectsCamera("a throw speed of 0.1", (c) => { c.shots[1].position.throw_speed = 0.1; });
+  rejectsCamera("slot 255", (c) => { c.shots[1].position.slot = 255; });
+  rejectsCamera("an orbit period of 0", (c) => { c.shots[3].position.period = 0; });
+  rejectsCamera("an orbit around nothing", (c) => { c.shots[3].position.center = { kind: "none" }; });
+  rejectsCamera("an object serial of 0", (c) => { c.shots[3].aim.target = { kind: "object", object: "pickup", serial: 0 }; });
+  rejectsCamera("an unknown object", (c) => { c.shots[3].aim.target = { kind: "object", object: "ragdoll", serial: 5 }; });
+  rejectsCamera("path points out of order", (c) => { c.shots[0].preview_path.reverse(); });
+  rejectsCamera("a path point without y", (c) => { delete c.shots[0].preview_path[0].y; });
+  rejectsCamera("too many shots", (c) => { c.shots = Array.from({ length: MAX_REPLAY_CAMERA_SHOTS + 1 }, (_, i) => ({ ...camera.shots[2], name: `s${i}` })); c.selected = null; });
+  rejectsCamera("too many keys", (c) => { c.shots[0].keys = Array.from({ length: MAX_REPLAY_CAMERA_KEYS + 1 }, (_, i) => ({ ...camera.shots[0].keys[0], at_ms: i })); });
+  rejectsCamera("too many path points", (c) => { c.shots[0].preview_path = Array.from({ length: MAX_REPLAY_CAMERA_PATH_POINTS + 1 }, (_, i) => ({ at_ms: i, x: 0, y: 0, z: 0 })); });
+  acceptsCamera("the limits exactly", (c) => {
+    c.shots = Array.from({ length: MAX_REPLAY_CAMERA_SHOTS }, (_, i) => ({ ...camera.shots[2], name: `s${i}` }));
+    c.shots[0] = {
+      ...camera.shots[0],
+      name: "s0",
+      keys: Array.from({ length: MAX_REPLAY_CAMERA_KEYS }, (_, i) => ({ ...camera.shots[0].keys[0], at_ms: i })),
+      preview_path: Array.from({ length: MAX_REPLAY_CAMERA_PATH_POINTS }, (_, i) => ({ at_ms: i, x: 0, y: 0, z: 0 })),
+    };
+    c.selected = "s0";
+  });
+  acceptsCamera("two keys in the same millisecond", (c) => { c.shots[0].keys[1].at_ms = c.shots[0].keys[0].at_ms; });
+  acceptsCamera("keys on a follow shot (kept from an earlier path)", (c) => { c.shots[1].keys = structuredClone(camera.shots[0].keys); });
+  acceptsCamera("a point and an object target", (c) => {
+    c.shots[3].position.center = { kind: "point", x: 1, y: 2, z: 3 };
+    c.shots[3].aim.target = { kind: "object", object: "projectile", serial: 65535 };
+  });
+  acceptsCamera("viewing a shot", (c) => { c.viewing = "orbit-a"; });
+  assert.equal(isReplayCameraName("cam_1-B"), true);
+  for (const name of ["", "all", "HERE", "now", "a b", "镜头"]) assert.equal(isReplayCameraName(name), false, `camera name ${JSON.stringify(name)}`);
+
+  // command.replay.camera: every example parses; field rules per action.
+  const cameraCommands = readdirSync(new URL("../packages/protocol/v0/", import.meta.url)).filter((file) => file.startsWith("command-replay-camera-"));
+  assert.ok(cameraCommands.length >= 9, "camera command examples");
+  for (const name of cameraCommands) {
+    const command = v0(name);
+    assert.equal(parseCommand(command).ok, true, `${name} parses`);
+    assert.equal(parseCommandResult({ command_id: command.command_id, command_kind: command.kind, status: "accepted" }).ok, true, `${name} results parse`);
+  }
+  const cam = (fields) => parseCommand({ kind: "command.replay.camera", command_id: "c-1", ...fields }).ok;
+  assert.equal(cam({ action: "create" }), true, "create needs nothing");
+  assert.equal(cam({ action: "create", position: "mount" }), false, "create makes path, follow or orbit shots");
+  assert.equal(cam({ action: "create", name: "now" }), false, "a reserved name");
+  for (const action of ["select", "delete", "view", "preview", "key_clear"]) {
+    assert.equal(cam({ action, shot: "cam1" }), true, `${action} takes a shot`);
+    assert.equal(cam({ action }), false, `${action} needs a shot`);
+  }
+  for (const action of ["key_goto", "key_set_here", "key_set_now", "key_copy", "key_delete"]) {
+    assert.equal(cam({ action, shot: "cam1", index: 0 }), true, `${action} takes an index`);
+    assert.equal(cam({ action, shot: "cam1" }), false, `${action} needs an index`);
+    assert.equal(cam({ action, shot: "cam1", index: -1 }), false, `${action}: a negative index`);
+    assert.equal(cam({ action, shot: "cam1", index: MAX_REPLAY_CAMERA_KEYS }), false, `${action}: an index past the key limit`);
+  }
+  assert.equal(cam({ action: "rename", shot: "cam1", name: "intro" }), true);
+  assert.equal(cam({ action: "rename", shot: "cam1" }), false, "rename needs a name");
+  assert.equal(cam({ action: "key_add", shot: "cam1", interp: "hold", cut: true }), true);
+  assert.equal(cam({ action: "key_add", shot: "cam1", interp: "hold" }), false, "key_add needs cut");
+  assert.equal(cam({ action: "key_step", shot: "cam1", direction: "next" }), true);
+  assert.equal(cam({ action: "key_step", shot: "cam1", direction: 1 }), false, "direction is prev or next");
+  assert.equal(cam({ action: "key_set_cut", shot: "cam1", index: 0, cut: false }), true);
+  assert.equal(cam({ action: "key_set_interp", shot: "cam1", index: 0, interp: "cut" }), false, "cut is not an interp");
+  assert.equal(cam({ action: "key_set_speed", shot: "cam1", index: 0, speed: 4 }), true);
+  assert.equal(cam({ action: "key_set_speed", shot: "cam1", index: 0, speed: 0 }), false, "speed off is null");
+  assert.equal(cam({ action: "key_set_speed", shot: "cam1", index: 0 }), false, "key_set_speed needs speed");
+  const setValue = (field, value) => cam({ action: "key_set_value", shot: "cam1", index: 0, field, value });
+  assert.equal(setValue("x", -5000), true);
+  assert.equal(setValue("x", 5001), false, "x past 5000 m");
+  assert.equal(setValue("yaw", -720), true);
+  assert.equal(setValue("pitch", 88), true);
+  assert.equal(setValue("pitch", 89), false, "pitch past 88");
+  assert.equal(setValue("at_ms", 61000), true);
+  assert.equal(setValue("at_ms", 1.5), false, "a fractional key time");
+  assert.equal(setValue("t", 1), false, "an unknown field");
+  assert.equal(cam({ action: "follow", shot: "cam1", slot: 3 }), true, "follow without preset or offsets");
+  assert.equal(cam({ action: "follow", shot: "cam1", slot: 3, back: 2, up: 0.5, side: 0 }), true, "follow with offsets");
+  assert.equal(cam({ action: "follow", shot: "cam1", slot: 3, back: 2 }), false, "offsets come together");
+  assert.equal(cam({ action: "follow", shot: "cam1", slot: 3, preset: "gun", back: 2, up: 0, side: 0 }), false, "a preset or offsets, not both");
+  assert.equal(cam({ action: "follow", shot: "cam1", slot: 3, preset: "drone" }), false, "an unknown preset");
+  assert.equal(cam({ action: "follow", shot: "cam1", slot: null }), false, "follow needs a slot");
+  assert.equal(cam({ action: "throws", shot: "cam1", throws: true }), true, "throws keeps its speed");
+  assert.equal(cam({ action: "throws", shot: "cam1", throws: true, throw_speed: 0 }), true, "throw speed 0 = unchanged");
+  assert.equal(cam({ action: "throws", shot: "cam1", throws: false, throw_speed: 1 }), false, "no speed when off");
+  assert.equal(cam({ action: "orbit", shot: "cam1", center: "here" }), true);
+  assert.equal(cam({ action: "orbit", shot: "cam1", center: 1, period: 0.05 }), false, "a period under 0.1 s");
+  assert.equal(cam({ action: "orbit", shot: "cam1", center: "there" }), false, "center is a slot or here");
+  for (const aim of ["path", "here", "object"]) assert.equal(cam({ action: "aim", shot: "cam1", aim }), true, `aim ${aim}`);
+  assert.equal(cam({ action: "aim", shot: "cam1", aim: "slot", slot: 2 }), true);
+  assert.equal(cam({ action: "aim", shot: "cam1", aim: "slot" }), false, "aim slot needs a slot");
+  assert.equal(cam({ action: "aim", shot: "cam1", aim: "heading" }), true, "heading keeps its pitch");
+  assert.equal(cam({ action: "aim", shot: "cam1", aim: "heading", pitch: -12 }), true);
+  assert.equal(cam({ action: "aim", shot: "cam1", aim: "view" }), false, "aim view needs reverse");
+  assert.equal(cam({ action: "aim", shot: "cam1", aim: "here", slot: 1 }), false, "aim here takes no slot");
+  assert.equal(cam({ action: "path_display", on: false }), true);
+  assert.equal(cam({ action: "path_display", on: false, shot: "cam1" }), false, "path_display is not per shot");
+  assert.equal(cam({ action: "play" }), false, "a playback action is not a camera action");
+  assert.equal(parseCommand({ kind: "command.replay.control", command_id: "c-1", action: "key_add" }).ok, false, "a camera action is not a playback action");
+
   // match.snapshot omniscient: both teams' vitals, only without a viewer team; otherwise the old rules.
   const omniscient = v0("match-snapshot-omniscient.example.json");
   assert.equal(parseEvent(omniscient).ok, true, "the omniscient match snapshot parses");
@@ -1447,7 +1578,7 @@ console.log("contract smoke: ok");
     assert.ok(examples.length >= 6, "slgo-backend replay publish fixtures");
     for (const name of examples) {
       const publish = JSON.parse(readFileSync(new URL(name, backendDir), "utf8"));
-      const parse = { "replay.state": parseReplayState, "replay.catalog": parseReplayCatalog, "match.snapshot": parseMatchSnapshot }[publish.event_type];
+      const parse = { "replay.state": parseReplayState, "replay.catalog": parseReplayCatalog, "replay.camera": parseReplayCamera, "match.snapshot": parseMatchSnapshot }[publish.event_type];
       assert.equal(parse(publish.payload).ok, true, `slgo-backend ${name} parses`);
     }
     const semantic = new URL("invalid/semantic/", backendDir);
@@ -1455,7 +1586,7 @@ console.log("contract smoke: ok");
     assert.ok(invalid.length >= 13, "slgo-backend replay semantic fixtures");
     for (const name of invalid) {
       const publish = JSON.parse(readFileSync(new URL(name, semantic), "utf8"));
-      const parse = { "replay.state": parseReplayState, "replay.catalog": parseReplayCatalog, "match.snapshot": parseMatchSnapshot }[publish.event_type];
+      const parse = { "replay.state": parseReplayState, "replay.catalog": parseReplayCatalog, "replay.camera": parseReplayCamera, "match.snapshot": parseMatchSnapshot }[publish.event_type];
       assert.equal(parse(publish.payload).ok, false, `slgo-backend ${name} is rejected`);
     }
   }

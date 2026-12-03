@@ -782,6 +782,114 @@ export type ReplayCatalog = {
   error: string | null;
 };
 
+// --- Demo replay camera (README "Replay camera") ------------------------------------------------------
+
+/** Shots per recording (the plugin's camera file holds at most this many). */
+export const MAX_REPLAY_CAMERA_SHOTS = 32;
+/** Keyframes per shot. */
+export const MAX_REPLAY_CAMERA_KEYS = 256;
+/** Points of one shot's minimap polyline (`preview_path`). */
+export const MAX_REPLAY_CAMERA_PATH_POINTS = 200;
+/** Shot names: 1-16 of `A-Z a-z 0-9 _ -`, none of `REPLAY_CAMERA_RESERVED_NAMES` (any case), unique ignoring case. */
+export const MAX_REPLAY_CAMERA_NAME_LENGTH = 16;
+export const REPLAY_CAMERA_RESERVED_NAMES = ["free", "all", "here", "now"] as const;
+/** World coordinates (metres, Unity axes like the minimap's) stay within +/- this. */
+export const REPLAY_CAMERA_MAX_COORDINATE = 5000;
+/** The game clamps pitch to +/- 88 degrees (up is positive). */
+export const REPLAY_CAMERA_MAX_PITCH = 88;
+/** Follow and mount offsets (`back`, `up`, `side`), and an orbit's `height`, stay within +/- this many metres. */
+export const REPLAY_CAMERA_MAX_OFFSET = 50;
+/** Smoothing time constant of follow and orbit, seconds. */
+export const REPLAY_CAMERA_MAX_TAU = 5;
+/** Orbit radius 0.1-100 m; period (seconds per turn, negative = the other way) 0.1-600 in magnitude. */
+export const REPLAY_CAMERA_MIN_ORBIT_RADIUS = 0.1;
+export const REPLAY_CAMERA_MAX_ORBIT_RADIUS = 100;
+export const REPLAY_CAMERA_MIN_ORBIT_PERIOD = 0.1;
+export const REPLAY_CAMERA_MAX_ORBIT_PERIOD = 600;
+/** Recording object serials (pickups, projectiles) are 1-65535. */
+export const REPLAY_CAMERA_MAX_SERIAL = 65535;
+export const REPLAY_CAMERA_POSITION_KINDS = ["path", "follow", "mount", "orbit"] as const;
+export type ReplayCameraPositionKind = (typeof REPLAY_CAMERA_POSITION_KINDS)[number];
+export const REPLAY_CAMERA_INTERPS = ["smooth", "linear", "hold"] as const;
+export type ReplayCameraInterp = (typeof REPLAY_CAMERA_INTERPS)[number];
+/**
+ * Follow presets the plugin knows (`command.replay.camera` `follow` with `preset`): `shoulder`, `behind`, `side`,
+ * `front`, `top` follow; `gun`, `gunback` mount. A shot's `preset` shows the last one applied.
+ */
+export const REPLAY_CAMERA_PRESETS = ["shoulder", "behind", "side", "front", "top", "gun", "gunback"] as const;
+export type ReplayCameraPreset = (typeof REPLAY_CAMERA_PRESETS)[number];
+
+/** What a camera looks at or circles: a recorded player's head, a recorded pickup or projectile, or a fixed point. */
+export type ReplayCameraTarget =
+  | { kind: "slot"; slot: number }
+  | { kind: "object"; object: "pickup" | "projectile"; serial: number }
+  | { kind: "point"; x: number; y: number; z: number };
+/**
+ * Where the camera is. `path`: the keyframes. `follow`: offset from a recorded player (`back` behind, `up` above the
+ * eyes, `side` to the right, turned with the player's heading), smoothed by `tau` seconds. `mount`: fixed in the
+ * player's view frame (heading and pitch), never smoothed. `throws`: follow and mount fly with the player's thrown
+ * projectiles, at `throw_speed` (0 = playback speed unchanged). `orbit`: circles `center`, phase 0 at `t0_ms`.
+ */
+export type ReplayCameraPosition =
+  | { kind: "path" }
+  | { kind: "follow" | "mount"; slot: number; back: number; up: number; side: number; tau: number; preset: string | null; throws: boolean; throw_speed: number }
+  | { kind: "orbit"; center: ReplayCameraTarget; radius: number; period: number; height: number; t0_ms: number; tau: number };
+/**
+ * Where the camera looks. `path`: the keyframes (only a `path` shot). `look_at`: a target. `target_heading`: the
+ * followed player's heading at a fixed `pitch`. `target_view`: the followed player's view (`reverse`: looking back at
+ * them; only `follow` and `mount`).
+ */
+export type ReplayCameraAim =
+  | { kind: "path" }
+  | { kind: "look_at"; target: ReplayCameraTarget }
+  | { kind: "target_heading"; pitch: number }
+  | { kind: "target_view"; reverse: boolean };
+/**
+ * One keyframe: the camera's eye position and view at recording time `at_ms`. `interp` shapes the segment to the next
+ * key; `cut` cuts to this key's pose when playback reaches it; `speed` sets the playback speed from here on (until the
+ * next key with one), `null` leaves it alone.
+ */
+export type ReplayCameraKey = {
+  at_ms: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  interp: ReplayCameraInterp;
+  cut: boolean;
+  speed: number | null;
+};
+/** A minimap polyline point: where the camera is at recording time `at_ms` (world coordinates, as the minimap's). */
+export type ReplayCameraPathPoint = { at_ms: number; x: number; y: number; z: number };
+export type ReplayCameraShot = {
+  name: string;
+  position: ReplayCameraPosition;
+  aim: ReplayCameraAim;
+  /** Ordered by `at_ms`; addressed by index in `command.replay.camera`. */
+  keys: ReplayCameraKey[];
+  /** The camera's track for the minimap, ordered by `at_ms`; empty when the plugin cannot place it yet. */
+  preview_path: ReplayCameraPathPoint[];
+};
+/** `replay.camera`: the loaded recording's camera shots as one viewer sees them (README "Replay camera"). */
+export type ReplayCamera = {
+  /** The loaded recording, or null (then no shots and nothing selected or viewed). */
+  match_id: string | null;
+  /** The plugin is still reading the recording's camera file: no shots yet, edits are rejected. */
+  loading: boolean;
+  /** Player tracks for follow / orbit / look-at shots are still being built; those shots are not smoothed yet. */
+  tracks_loading: boolean;
+  /** The latest save of the camera file failed (the plugin retries). */
+  save_failed: boolean;
+  /** The in-game path display (shared by every viewer). */
+  path_display: boolean;
+  /** This viewer's selected shot. */
+  selected: string | null;
+  /** The shot this viewer watches through (camera view), or null. */
+  viewing: string | null;
+  shots: ReplayCameraShot[];
+};
+
 /**
  * Where playback is `elapsedMs` after the state was taken: paused stays put; playing advances by
  * `elapsedMs * speed`, jumps over intro skips like the server clock, and stops (no longer playing) at the end.
@@ -895,6 +1003,38 @@ export type ReplayControlCommand = { kind: "command.replay.control"; command_id:
 export type ReplayPovCommand = { kind: "command.replay.pov"; command_id: string; slot: number | null };
 export type ReplayPinCommand = { kind: "command.replay.pin"; command_id: string; match_id: string; reason: string };
 export type ReplayUnpinCommand = { kind: "command.replay.unpin"; command_id: string; match_id: string };
+/** `command.replay.camera` `key_set_value` fields: a coordinate or angle of the key, or its time (`at_ms`). */
+export const REPLAY_CAMERA_KEY_FIELDS = ["x", "y", "z", "yaw", "pitch", "at_ms"] as const;
+export type ReplayCameraKeyField = (typeof REPLAY_CAMERA_KEY_FIELDS)[number];
+/**
+ * One camera edit (README "Replay camera", "Camera commands"). Every action but `create` and `path_display` names its
+ * `shot` and selects it for the sender; `index` addresses `keys` of the latest `replay.camera` (0-based).
+ */
+export type ReplayCameraAction =
+  /** `position`: the new shot's kind (default `path`); `name` defaults to the next free `camN`. */
+  | { action: "create"; name?: string; position?: "path" | "follow" | "orbit" }
+  | { action: "select" | "delete" | "view" | "preview" | "key_clear"; shot: string }
+  | { action: "rename"; shot: string; name: string }
+  | { action: "key_add"; shot: string; interp: ReplayCameraInterp; cut: boolean }
+  | { action: "key_goto" | "key_set_here" | "key_set_now" | "key_copy" | "key_delete"; shot: string; index: number }
+  | { action: "key_step"; shot: string; direction: "prev" | "next" }
+  | { action: "key_set_interp"; shot: string; index: number; interp: ReplayCameraInterp }
+  | { action: "key_set_cut"; shot: string; index: number; cut: boolean }
+  | { action: "key_set_speed"; shot: string; index: number; speed: number | null }
+  | { action: "key_set_value"; shot: string; index: number; field: ReplayCameraKeyField; value: number }
+  /** Follow `slot`: with a `preset`, or with explicit offsets, or neither (keeps a follow's offsets, else `behind`). */
+  | { action: "follow"; shot: string; slot: number; preset?: ReplayCameraPreset }
+  | { action: "follow"; shot: string; slot: number; back: number; up: number; side: number }
+  | { action: "throws"; shot: string; throws: true; throw_speed?: number }
+  | { action: "throws"; shot: string; throws: false }
+  /** Orbit a recorded player, or the sender's free-camera position (`"here"`); omitted numbers keep the shot's. */
+  | { action: "orbit"; shot: string; center: number | "here"; radius?: number; period?: number; height?: number }
+  | { action: "aim"; shot: string; aim: "path" | "here" | "object" }
+  | { action: "aim"; shot: string; aim: "slot"; slot: number }
+  | { action: "aim"; shot: string; aim: "heading"; pitch?: number }
+  | { action: "aim"; shot: string; aim: "view"; reverse: boolean }
+  | { action: "path_display"; on: boolean };
+export type ReplayCameraCommand = { kind: "command.replay.camera"; command_id: string } & ReplayCameraAction;
 export type ReplayCommand =
   | ReplayCatalogCommand
   | ReplayLoadCommand
@@ -902,10 +1042,11 @@ export type ReplayCommand =
   | ReplayControlCommand
   | ReplayPovCommand
   | ReplayPinCommand
-  | ReplayUnpinCommand;
+  | ReplayUnpinCommand
+  | ReplayCameraCommand;
 export const REPLAY_COMMAND_KINDS = [
   "command.replay.catalog", "command.replay.load", "command.replay.unload", "command.replay.control",
-  "command.replay.pov", "command.replay.pin", "command.replay.unpin",
+  "command.replay.pov", "command.replay.pin", "command.replay.unpin", "command.replay.camera",
 ] as const satisfies readonly ReplayCommand["kind"][];
 export const isReplayCommandKind = (kind: string): kind is ReplayCommand["kind"] => (REPLAY_COMMAND_KINDS as readonly string[]).includes(kind);
 
@@ -937,6 +1078,7 @@ export type ScoreboardSnapshotEvent = ProtocolEnvelope<ScoreboardSnapshot, "scor
 export type InstanceEndedEvent = ProtocolEnvelope<InstanceEnded, "instance.ended"> & { sent_at: string };
 export type ReplayStateEvent = ProtocolEnvelope<ReplayState, "replay.state"> & { sent_at: string };
 export type ReplayCatalogEvent = ProtocolEnvelope<ReplayCatalog, "replay.catalog">;
+export type ReplayCameraEvent = ProtocolEnvelope<ReplayCamera, "replay.camera">;
 
 export type SlgoEvent =
   | BaselineEvent
@@ -953,6 +1095,7 @@ export type SlgoEvent =
   | InstanceEndedEvent
   | ReplayStateEvent
   | ReplayCatalogEvent
+  | ReplayCameraEvent
   | ProtocolEnvelope<ShopSnapshot, "shop.snapshot">
   | ProtocolEnvelope<ChatMessage, "chat.message">
   | ProtocolEnvelope<ChatNotice, "chat.notice">
@@ -1235,8 +1378,8 @@ export const CLIENT_FEATURE_SCOREBOARD = "scoreboard";
 /** SLUI draws the team select menu: the plugin publishes its menu session as `team.menu` instead of drawing its Hint roster. */
 export const CLIENT_FEATURE_TEAM_SELECT = "team-select";
 /**
- * SLUI handles demo replay: `replay.state`, `replay.catalog`, the `command.replay.*` commands and the omniscient
- * `match.snapshot`. A replay server sends those only to clients declaring it.
+ * SLUI handles demo replay: `replay.state`, `replay.catalog`, `replay.camera`, the `command.replay.*` commands and the
+ * omniscient `match.snapshot`. A replay server sends those only to clients declaring it.
  */
 export const CLIENT_FEATURE_REPLAY = "replay";
 export const MAX_CLIENT_FEATURES = 16;
@@ -2019,6 +2162,104 @@ export function parseReplayCatalog(payload: unknown): ParseResult<ReplayCatalog>
   return { ok: true, value: payload as unknown as ReplayCatalog };
 }
 
+const REPLAY_CAMERA_KEYS = new Set(["match_id", "loading", "tracks_loading", "save_failed", "path_display", "selected", "viewing", "shots"]);
+const REPLAY_CAMERA_SHOT_KEYS = new Set(["name", "position", "aim", "keys", "preview_path"]);
+const REPLAY_CAMERA_FOLLOW_KEYS = new Set(["kind", "slot", "back", "up", "side", "tau", "preset", "throws", "throw_speed"]);
+const REPLAY_CAMERA_ORBIT_KEYS = new Set(["kind", "center", "radius", "period", "height", "t0_ms", "tau"]);
+const REPLAY_CAMERA_KEY_KEYS = new Set(["at_ms", "x", "y", "z", "yaw", "pitch", "interp", "cut", "speed"]);
+const REPLAY_CAMERA_POINT_KEYS = new Set(["at_ms", "x", "y", "z"]);
+const REPLAY_CAMERA_NAME = /^[A-Za-z0-9_-]+$/;
+
+const inRange = (value: unknown, min: number, max: number): value is number => isFiniteNumber(value) && value >= min && value <= max;
+const isCameraCoordinate = (value: unknown): value is number => inRange(value, -REPLAY_CAMERA_MAX_COORDINATE, REPLAY_CAMERA_MAX_COORDINATE);
+const isCameraPitch = (value: unknown): value is number => inRange(value, -REPLAY_CAMERA_MAX_PITCH, REPLAY_CAMERA_MAX_PITCH);
+const isCameraOffset = (value: unknown): value is number => inRange(value, -REPLAY_CAMERA_MAX_OFFSET, REPLAY_CAMERA_MAX_OFFSET);
+const isCameraTau = (value: unknown): value is number => inRange(value, 0, REPLAY_CAMERA_MAX_TAU);
+const isCameraInterp = (value: unknown): value is ReplayCameraInterp => (REPLAY_CAMERA_INTERPS as readonly unknown[]).includes(value);
+/** A throw speed: 0 (unchanged) or a replay speed. */
+const isThrowSpeed = (value: unknown): value is number => value === 0 || isReplaySpeed(value);
+const isOrbitRadius = (value: unknown): value is number => inRange(value, REPLAY_CAMERA_MIN_ORBIT_RADIUS, REPLAY_CAMERA_MAX_ORBIT_RADIUS);
+const isOrbitPeriod = (value: unknown): value is number =>
+  isFiniteNumber(value) && Math.abs(value) >= REPLAY_CAMERA_MIN_ORBIT_PERIOD && Math.abs(value) <= REPLAY_CAMERA_MAX_ORBIT_PERIOD;
+
+/** A shot name the plugin accepts (README "Replay camera"); uniqueness is checked against the other shots. */
+export function isReplayCameraName(value: unknown): value is string {
+  return typeof value === "string" && value.length >= 1 && value.length <= MAX_REPLAY_CAMERA_NAME_LENGTH && REPLAY_CAMERA_NAME.test(value)
+    && !(REPLAY_CAMERA_RESERVED_NAMES as readonly string[]).includes(value.toLowerCase());
+}
+
+function isReplayCameraTarget(value: unknown): value is ReplayCameraTarget {
+  if (!isRecord(value)) return false;
+  switch (value.kind) {
+    case "slot": return hasOnlyKeys(value, new Set(["kind", "slot"])) && isReplaySlot(value.slot);
+    case "object": return hasOnlyKeys(value, new Set(["kind", "object", "serial"])) && (value.object === "pickup" || value.object === "projectile")
+      && Number.isInteger(value.serial) && Number(value.serial) >= 1 && Number(value.serial) <= REPLAY_CAMERA_MAX_SERIAL;
+    case "point": return hasOnlyKeys(value, new Set(["kind", "x", "y", "z"])) && isCameraCoordinate(value.x) && isCameraCoordinate(value.y) && isCameraCoordinate(value.z);
+    default: return false;
+  }
+}
+
+function isReplayCameraPosition(value: unknown): value is ReplayCameraPosition {
+  if (!isRecord(value)) return false;
+  switch (value.kind) {
+    case "path": return hasOnlyKeys(value, new Set(["kind"]));
+    case "follow":
+    case "mount":
+      return hasOnlyKeys(value, REPLAY_CAMERA_FOLLOW_KEYS) && hasAllKeys(value, REPLAY_CAMERA_FOLLOW_KEYS) && isReplaySlot(value.slot)
+        && isCameraOffset(value.back) && isCameraOffset(value.up) && isCameraOffset(value.side) && isCameraTau(value.tau)
+        && (value.preset === null || isReplayCameraName(value.preset)) && typeof value.throws === "boolean" && isThrowSpeed(value.throw_speed);
+    case "orbit":
+      return hasOnlyKeys(value, REPLAY_CAMERA_ORBIT_KEYS) && hasAllKeys(value, REPLAY_CAMERA_ORBIT_KEYS) && isReplayCameraTarget(value.center)
+        && isOrbitRadius(value.radius) && isOrbitPeriod(value.period) && isCameraOffset(value.height) && isReplayMs(value.t0_ms) && isCameraTau(value.tau);
+    default: return false;
+  }
+}
+
+function isReplayCameraAim(value: unknown, position: ReplayCameraPosition): value is ReplayCameraAim {
+  if (!isRecord(value)) return false;
+  switch (value.kind) {
+    // Keyframe angles only on a keyframe track; the followed player's view only when the camera follows a player.
+    case "path": return hasOnlyKeys(value, new Set(["kind"])) && position.kind === "path";
+    case "look_at": return hasOnlyKeys(value, new Set(["kind", "target"])) && isReplayCameraTarget(value.target);
+    case "target_heading": return hasOnlyKeys(value, new Set(["kind", "pitch"])) && isCameraPitch(value.pitch);
+    case "target_view": return hasOnlyKeys(value, new Set(["kind", "reverse"])) && typeof value.reverse === "boolean" && (position.kind === "follow" || position.kind === "mount");
+    default: return false;
+  }
+}
+
+function isReplayCameraKey(value: Record<string, unknown>): boolean {
+  return hasOnlyKeys(value, REPLAY_CAMERA_KEY_KEYS) && hasAllKeys(value, REPLAY_CAMERA_KEY_KEYS) && isReplayMs(value.at_ms)
+    && isCameraCoordinate(value.x) && isCameraCoordinate(value.y) && isCameraCoordinate(value.z)
+    && isFiniteNumber(value.yaw) && value.yaw >= 0 && value.yaw < 360 && isCameraPitch(value.pitch)
+    && isCameraInterp(value.interp) && typeof value.cut === "boolean" && (value.speed === null || isReplaySpeed(value.speed));
+}
+
+function isReplayCameraShot(value: unknown): value is ReplayCameraShot {
+  if (!isRecord(value) || !hasOnlyKeys(value, REPLAY_CAMERA_SHOT_KEYS) || !hasAllKeys(value, REPLAY_CAMERA_SHOT_KEYS) || !isReplayCameraName(value.name)) return false;
+  if (!isReplayCameraPosition(value.position) || !isReplayCameraAim(value.aim, value.position)) return false;
+  const atMs = (entry: Record<string, unknown>) => Number(entry.at_ms);
+  return isTimedList(value.keys, MAX_REPLAY_CAMERA_KEYS, isReplayCameraKey, atMs)
+    && isTimedList(value.preview_path, MAX_REPLAY_CAMERA_PATH_POINTS, (point) => hasOnlyKeys(point, REPLAY_CAMERA_POINT_KEYS) && hasAllKeys(point, REPLAY_CAMERA_POINT_KEYS)
+      && isReplayMs(point.at_ms) && isCameraCoordinate(point.x) && isCameraCoordinate(point.y) && isCameraCoordinate(point.z), atMs);
+}
+
+export function parseReplayCamera(payload: unknown): ParseResult<ReplayCamera> {
+  if (!isRecord(payload) || !hasOnlyKeys(payload, REPLAY_CAMERA_KEYS) || !hasAllKeys(payload, REPLAY_CAMERA_KEYS)) return error("invalid-payload", "Replay camera is invalid");
+  const { match_id: matchId, shots, selected, viewing } = payload;
+  if (!(matchId === null || isReplayText(matchId)) || typeof payload.loading !== "boolean" || typeof payload.tracks_loading !== "boolean"
+    || typeof payload.save_failed !== "boolean" || typeof payload.path_display !== "boolean") return error("invalid-payload", "Replay camera status is invalid");
+  if (!Array.isArray(shots) || shots.length > MAX_REPLAY_CAMERA_SHOTS) return error("invalid-payload", "Replay camera shots are invalid");
+  const names = new Set<string>();
+  for (const shot of shots) {
+    if (!isReplayCameraShot(shot) || names.has(shot.name.toLowerCase())) return error("invalid-payload", "Replay camera shot is invalid");
+    names.add(shot.name.toLowerCase());
+  }
+  if ((matchId === null || payload.loading) && shots.length > 0) return error("invalid-payload", "Replay camera shots need a loaded camera file");
+  const isShotName = (name: unknown) => name === null || shots.some((shot: ReplayCameraShot) => shot.name === name);
+  if (!isShotName(selected) || !isShotName(viewing)) return error("invalid-payload", "Replay camera selection is not a shot");
+  return { ok: true, value: payload as unknown as ReplayCamera };
+}
+
 const REPLAY_SIMPLE_ACTIONS: readonly unknown[] = ["play", "pause", "toggle", "step"];
 
 function parseReplayCommand(command: Record<string, unknown>): ParseResult<ReplayCommand> {
@@ -2049,7 +2290,66 @@ function parseReplayCommand(command: Record<string, unknown>): ParseResult<Repla
       return valid(fields("match_id", "reason") && isReplayText(command.match_id) && isNonEmptyString(command.reason)
         && command.reason.length <= MAX_REPLAY_PIN_REASON_LENGTH && !CONTROL_CHARACTER.test(command.reason), "pin");
     case "command.replay.unpin": return valid(fields("match_id") && isReplayText(command.match_id), "unpin");
+    case "command.replay.camera": return valid(isReplayCameraAction(command), "camera");
     default: return error("invalid-payload", "Command kind is unsupported");
+  }
+}
+
+const REPLAY_CAMERA_SHOT_ACTIONS: readonly unknown[] = ["select", "delete", "view", "preview", "key_clear"];
+const REPLAY_CAMERA_INDEX_ACTIONS: readonly unknown[] = ["key_goto", "key_set_here", "key_set_now", "key_copy", "key_delete"];
+
+/** The fields of one `command.replay.camera` action (README "Camera commands"); `kind` and `command_id` are checked by the caller. */
+function isReplayCameraAction(command: Record<string, unknown>): boolean {
+  const { action } = command;
+  const fields = (...keys: string[]) => hasOnlyKeys(command, new Set(["kind", "command_id", "action", ...keys]));
+  /** Allowed fields, then the shot and index every key action names. */
+  const shotFields = (...keys: string[]) => fields("shot", ...keys) && isReplayCameraName(command.shot);
+  const indexFields = (...keys: string[]) => shotFields("index", ...keys) && Number.isInteger(command.index) && Number(command.index) >= 0 && Number(command.index) < MAX_REPLAY_CAMERA_KEYS;
+  const optional = (key: string, ok: (value: unknown) => boolean) => command[key] === undefined || ok(command[key]);
+  if (REPLAY_CAMERA_SHOT_ACTIONS.includes(action)) return shotFields();
+  if (REPLAY_CAMERA_INDEX_ACTIONS.includes(action)) return indexFields();
+  switch (action) {
+    case "create":
+      return fields("name", "position") && optional("name", isReplayCameraName) && optional("position", (kind) => kind === "path" || kind === "follow" || kind === "orbit");
+    case "rename": return shotFields("name") && isReplayCameraName(command.name);
+    case "key_add": return shotFields("interp", "cut") && isCameraInterp(command.interp) && typeof command.cut === "boolean";
+    case "key_step": return shotFields("direction") && (command.direction === "prev" || command.direction === "next");
+    case "key_set_interp": return indexFields("interp") && isCameraInterp(command.interp);
+    case "key_set_cut": return indexFields("cut") && typeof command.cut === "boolean";
+    case "key_set_speed": return indexFields("speed") && (command.speed === null || isReplaySpeed(command.speed));
+    case "key_set_value": {
+      const { field, value } = command;
+      if (!indexFields("field", "value")) return false;
+      if (field === "x" || field === "y" || field === "z") return isCameraCoordinate(value);
+      if (field === "yaw") return inRange(value, -720, 720);
+      if (field === "pitch") return isCameraPitch(value);
+      return field === "at_ms" && isReplayMs(value);
+    }
+    case "follow": {
+      if (!isReplaySlot(command.slot)) return false;
+      if (command.back !== undefined || command.up !== undefined || command.side !== undefined) {
+        return shotFields("slot", "back", "up", "side") && isCameraOffset(command.back) && isCameraOffset(command.up) && isCameraOffset(command.side);
+      }
+      return shotFields("slot", "preset") && optional("preset", (preset) => (REPLAY_CAMERA_PRESETS as readonly unknown[]).includes(preset));
+    }
+    case "throws":
+      if (command.throws === false) return shotFields("throws");
+      return command.throws === true && shotFields("throws", "throw_speed") && optional("throw_speed", isThrowSpeed);
+    case "orbit":
+      return shotFields("center", "radius", "period", "height") && (command.center === "here" || isReplaySlot(command.center))
+        && optional("radius", isOrbitRadius) && optional("period", isOrbitPeriod) && optional("height", isCameraOffset);
+    case "aim":
+      switch (command.aim) {
+        case "path":
+        case "here":
+        case "object": return shotFields("aim");
+        case "slot": return shotFields("aim", "slot") && isReplaySlot(command.slot);
+        case "heading": return shotFields("aim", "pitch") && optional("pitch", isCameraPitch);
+        case "view": return shotFields("aim", "reverse") && typeof command.reverse === "boolean";
+        default: return false;
+      }
+    case "path_display": return fields("on") && typeof command.on === "boolean";
+    default: return false;
   }
 }
 
@@ -2145,6 +2445,7 @@ export function parseEvent(raw: unknown): ParseResult<SlgoEvent> {
       payloadResult = parseReplayState(envelope.payload);
       break;
     case "replay.catalog": payloadResult = parseReplayCatalog(envelope.payload); break;
+    case "replay.camera": payloadResult = parseReplayCamera(envelope.payload); break;
     // Newer sidecars may add event types; clients skip them instead of desynchronising.
     default: return error("unsupported-event-type", `Unsupported event type: ${envelope.type}`, envelope.event_id);
   }

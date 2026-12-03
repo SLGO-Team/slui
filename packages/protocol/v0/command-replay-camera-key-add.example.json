@@ -1,0 +1,8 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-1b2c3d4e",
+  "action": "key_add",
+  "shot": "cam1",
+  "interp": "smooth",
+  "cut": false
+}

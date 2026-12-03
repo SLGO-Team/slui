@@ -1,0 +1,7 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-0a1b2c3d",
+  "action": "create",
+  "name": "cam2",
+  "position": "path"
+}

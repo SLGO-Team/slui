@@ -1,0 +1,10 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-60718293",
+  "action": "orbit",
+  "shot": "orbit-a",
+  "center": 1,
+  "radius": 4,
+  "period": -12,
+  "height": 0.5
+}
