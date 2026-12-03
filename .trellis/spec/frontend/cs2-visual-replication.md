@@ -803,8 +803,13 @@ CS2 demo playback captures (2000x1250, kept locally). Mapping and deviations: ta
 design §12 and task `11-17-demo-replay-bar-fixes` (CS2 behaviour read from the disassembled client.dll: its
 `research/cs2-check.md`); e2e: `11-07-demo-replay-slui` `research/e2e.md`.
 
-- Display states: the replay key (F6) cycles minimal -> full -> hidden (CS2 `DemoToggleUI` cycles hidden -> minimal ->
-  full); entering replay mode shows minimal. `#Contents` is 45 px minimal / 96 px full, full width, bottom-anchored,
+- Display states: the replay display key (F6) cycles minimal -> full -> hidden (CS2 `DemoToggleUI` cycles hidden ->
+  minimal -> full); entering replay mode shows minimal. **Deviation** (user, 2026-12-03, task
+  `12-03-replay-input-control`): CS2 has no separate control; SLGO splits it off. The display key never takes the mouse;
+  the replay control key (F7) hands the mouse and keyboard to the full bar and back, showing the full bar when taken
+  and changing nothing on screen when given back, so the full bar and the camera panel stay readable while the
+  player flies the free camera. The full bar without control shows 「按 F7 操作回放」 as its lowest status line and
+  takes no pointer. `#Contents` is 45 px minimal / 96 px full, full width, bottom-anchored,
   z-index 20 (over the HUD, under chat and menus), fill black 0.5 (read like the killfeed) with a 2 px black shadow,
   0.1 s height transition.
 - HUD lift: like CS2's `hud.css`, the bottom-centre HUD, message zone and progress card move up 50 px over the minimal
@@ -834,8 +839,9 @@ design §12 and task `11-17-demo-replay-bar-fixes` (CS2 behaviour read from the 
 - Speed ticks (#SpeedTicks): bottom-aligned with CS2's own margins (tick 4 px at 3, pause 12 px at -1, arrows 10 px
   at 0), so all their centres sit on one line 5 px above the container's bottom.
 - Keys: CS2's demo bar has no keyboard controls of its own (Shift+F2 cycles it; the rest are the game's spectator
-  binds). SLGO's space / ← → / ↑ ↓ / PageUp PageDown / `.` / Esc act only in the full bar, which holds the keyboard;
-  in the minimal or hidden bar the keyboard belongs to the game (space jumps in SL, the plugin binds the arrows).
+  binds). SLGO's space / ← → / ↑ ↓ / PageUp PageDown / `.` / Esc act only under control (the control key), which holds
+  the keyboard; otherwise the keyboard belongs to the game (space jumps in SL, the plugin binds the arrows). Esc with
+  nothing else to close gives control back and leaves the bar as it is.
 - Text: Chinese strings from CS2's `CSGO_Demo_*` / `tooltip_demo_*` (step text changed to 10). Labels in Noto Sans SC
   (CJK at 90%, CS2's fallback scale), times and speed in Stratum2 Regular Monodigit, colour `#cccccc` (captures read
   ~`#dadada`, probably capture brightening; not changed).

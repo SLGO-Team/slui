@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { ReplayCamera, ReplayCameraInterp, ReplayCameraKeyField, ReplayCameraPositionKind, ReplayCameraShot, ReplayCommand, Role } from "../../../contracts";
 import { useBackdropRef } from "../../../platform/backdrop.ts";
@@ -28,6 +28,8 @@ const CONFIRM_MS = 3000;
 const DRAG_THRESHOLD = 3;
 /** A committed number shows its new value until the next replay.camera, or this long (a refusal changes nothing). */
 const DRAFT_HOLD_MS = 3000;
+/** Whether the panel holds the mouse and keyboard (the replay control key); the number fields drop their edits without. */
+const InteractiveContext = createContext(true);
 
 export type ReplayCameraPanelProps = {
   camera: ReplayCamera;
@@ -39,6 +41,11 @@ export type ReplayCameraPanelProps = {
   selectedKeyAtMs: number | null;
   onSelectKey(atMs: number | null): void;
   onCommand(command: ReplayCommand): boolean;
+  /**
+   * Under control (the replay control key, task 12-03-replay-input-control). Without it the panel stays on screen
+   * unchanged but takes no input, and its menus, rename, armed confirmations and unsent number edits are dropped.
+   */
+  interactive: boolean;
 };
 
 type Menu =
@@ -53,7 +60,7 @@ type MenuState = { menu: Menu; left: number; top?: number; bottom?: number } | n
 
 const speedLabel = (speed: number | null) => speed === null || speed === 0 ? "不变" : `${speed}×`;
 
-export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durationMs, players, povSlot, selectedKeyAtMs, onSelectKey, onCommand }: ReplayCameraPanelProps) {
+export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durationMs, players, povSlot, selectedKeyAtMs, onSelectKey, onCommand, interactive }: ReplayCameraPanelProps) {
   const scale = useOverlayScale();
   const backdrop = useBackdropRef();
   const boxRef = useRef<HTMLElement | null>(null);
@@ -81,6 +88,24 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
   const [renaming, setRenaming] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
+  // A rename closed without Enter or a click away (Escape, control given back) is dropped, never committed by its blur.
+  const renameCancelledRef = useRef(false);
+  const startRename = (name: string) => {
+    renameCancelledRef.current = false;
+    setRenaming(name);
+  };
+  const cancelRename = () => {
+    renameCancelledRef.current = true;
+    setRenaming(null);
+  };
+  // Control back to the game: what only means something under control closes, nothing is sent.
+  useEffect(() => {
+    if (interactive) return;
+    setMenu(null);
+    setArmed(null);
+    renameCancelledRef.current = true;
+    setRenaming(null);
+  }, [interactive]);
   useEffect(() => {
     if (armed === null) return undefined;
     const timer = window.setTimeout(() => setArmed(null), CONFIRM_MS);
@@ -154,6 +179,7 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
     send(view.viewingSelected ? cameraLeaveView() : cameraView(shot.name));
   };
   const commitRename = (from: string, text: string) => {
+    if (renameCancelledRef.current) return;
     const checked = validateShotName(camera, from, text);
     setRenaming(null);
     if (!checked.ok) return setHint(checked.error);
@@ -184,9 +210,9 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
   const selectedRow = view.selectedKey === null ? null : view.keys[view.selectedKey];
   const selectedKey = shot && view.selectedKey !== null ? shot.keys[view.selectedKey] : null;
 
-  return <section className="replay-campanel-overlay" aria-label="运镜">
+  return <InteractiveContext.Provider value={interactive}><section className="replay-campanel-overlay" aria-label="运镜">
     <div className="replay-campanel-canvas" style={{ "--replay-scale": scale } as CSSProperties}>
-      <section ref={panelRef} className="replay-campanel">
+      <section ref={panelRef} className="replay-campanel" data-passive={interactive ? undefined : true}>
         {/* 1. Shot tabs and the camera-view switch */}
         <header className="replay-campanel__tabs">
           <div className="replay-campanel__tab-list" onWheel={(event) => { event.currentTarget.scrollLeft += event.deltaY; }}>
@@ -195,12 +221,12 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
                 onBlur={(event) => commitRename(tab.name, event.currentTarget.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") event.currentTarget.blur();
-                  if (event.key === "Escape") { event.stopPropagation(); event.preventDefault(); setRenaming(null); }
+                  if (event.key === "Escape") { event.stopPropagation(); event.preventDefault(); cancelRename(); }
                 }} />
               : <button key={tab.name} type="button" className="replay-campanel__tab" data-selected={tab.selected || undefined} data-menu-anchor
                 disabled={view.loading} title={tab.viewing ? "正在通过此镜头观看" : undefined}
                 onClick={() => !tab.selected && send(cameraSelect(tab.name))}
-                onDoubleClick={() => setRenaming(tab.name)}
+                onDoubleClick={() => startRename(tab.name)}
                 onContextMenu={(event) => { event.preventDefault(); openMenu({ kind: "tab", shot: tab.name }, event.currentTarget); }}>
                 {tab.viewing ? <span className="replay-campanel__icon replay-campanel__icon--video" aria-hidden="true" /> : null}
                 {tab.name}
@@ -342,7 +368,7 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
         </div> : null}
       </section>
     </div>
-  </section>;
+  </section></InteractiveContext.Provider>;
 
   function renderMenu(open: Menu): ReactNode {
     const entry = (label: string, act: () => void, options: { disabled?: boolean; on?: boolean; title?: string; style?: CSSProperties; key?: string } = {}) =>
@@ -353,7 +379,7 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
         return (["path", "follow", "orbit"] as const).map((kind) => entry(`${CAMERA_KIND_LABELS[kind]}镜头`, () => send(cameraCreate(kind))));
       case "tab":
         return [
-          entry("重命名", () => { setMenu(null); setRenaming(open.shot); }),
+          entry("重命名", () => { setMenu(null); startRename(open.shot); }),
           entry(armed === `delete:${open.shot}` ? "确认删除？" : "删除", () => confirm(`delete:${open.shot}`, () => send(cameraDelete(open.shot)))),
         ];
       case "aim": {
@@ -468,9 +494,23 @@ function NumberField({ field, value, revision, disabled, format, parse, clamp, o
   format?(value: number): string; parse?(text: string): number | null; clamp?(value: number): number; onCommit(value: number): void;
 }) {
   const scale = useOverlayScale();
+  const interactive = useContext(InteractiveContext);
   const [draft, setDraft] = useState<number | null>(null);
   const [typing, setTyping] = useState(false);
   const drag = useRef<{ x: number; start: number; moved: boolean; pointer: number } | null>(null);
+  const typingCancelledRef = useRef(false);
+  // Control back to the game: a drag in progress is dropped (its draft too) and a typed value is not committed.
+  useEffect(() => {
+    if (interactive) return;
+    if (drag.current !== null) {
+      drag.current = null;
+      setDraft(null);
+    }
+    if (typing) {
+      typingCancelledRef.current = true;
+      setTyping(false);
+    }
+  }, [interactive, typing]);
   const fit = useCallback((raw: number) => clamp ? clamp(raw) : clampField(field, raw), [clamp, field]);
   const show = (number: number) => format ? format(number) : `${number.toFixed(field.digits)}${field.unit ?? ""}`;
   useEffect(() => setDraft(null), [revision, value]);
@@ -505,7 +545,10 @@ function NumberField({ field, value, revision, disabled, format, parse, clamp, o
     const state = drag.current;
     if (!state || state.pointer !== event.pointerId) return;
     drag.current = null;
-    if (!state.moved) return setTyping(true);
+    if (!state.moved) {
+      typingCancelledRef.current = false;
+      return setTyping(true);
+    }
     const dx = (event.clientX - state.x) / scale;
     commit(state.start + Math.round(dx) * field.step);
   };
@@ -525,7 +568,7 @@ function NumberField({ field, value, revision, disabled, format, parse, clamp, o
       onFocus={(event) => event.currentTarget.select()} onKeyDown={onKeyDown}
       onBlur={(event) => {
         setTyping(false);
-        if (event.currentTarget.dataset.cancelled) return;
+        if (event.currentTarget.dataset.cancelled || typingCancelledRef.current) return;
         const text = event.currentTarget.value;
         const parsed = parse ? parse(text) : Number(text.replace(/[°ms\s]/g, ""));
         if (parsed !== null && Number.isFinite(parsed) && text.trim() !== "") commit(parsed);

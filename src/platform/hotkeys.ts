@@ -7,7 +7,7 @@
 
 export type HotkeyCode = string;
 
-export type HotkeyAction = "shop" | "scoreboard" | "chatGlobal" | "chatTeam" | "replay";
+export type HotkeyAction = "shop" | "scoreboard" | "chatGlobal" | "chatTeam" | "replay" | "replayControl";
 
 export type HotkeySettings = Readonly<Record<HotkeyAction, HotkeyCode>>;
 
@@ -15,20 +15,32 @@ export type HotkeySettings = Readonly<Record<HotkeyAction, HotkeyCode>>;
  * Every configurable key, in the order normalizeHotkeys keeps them when two collide; also the argument order of the
  * Rust `set_hotkeys` command.
  */
-export const HOTKEY_ACTIONS: readonly HotkeyAction[] = ["shop", "scoreboard", "chatGlobal", "chatTeam", "replay"];
+export const HOTKEY_ACTIONS: readonly HotkeyAction[] = ["shop", "scoreboard", "chatGlobal", "chatTeam", "replay", "replayControl"];
 
 // CS2 opens its buy menu with B and its chats with Y (all) and U (team). It holds Tab
 // for the scoreboard, which SCP:SL uses for the inventory, so the scoreboard takes
-// CapsLock like the plugin's own binding. The demo replay console (replay servers only) takes F6: the SCP:SL client
-// keeps F1 (character info), F3 (its debug screen, found in game 2026-11-17) and F4 (debug log, not rebindable), F5 is
-// a common console-command binding, and no plugin key or other overlay key sits on F6.
-export const DEFAULT_HOTKEYS: HotkeySettings = { shop: "KeyB", scoreboard: "CapsLock", chatGlobal: "KeyY", chatTeam: "KeyU", replay: "F6" };
+// CapsLock like the plugin's own binding. On replay servers F6 cycles the demo bar's display and F7 hands the mouse and
+// keyboard to it and back (task 12-03-replay-input-control): the SCP:SL client keeps F1 (character info), F3 (its debug
+// screen, found in game 2026-11-17) and F4 (debug log, not rebindable), F5 is a common console-command binding, and no
+// plugin key or other overlay key sits on F6 or F7.
+export const DEFAULT_HOTKEYS: HotkeySettings = {
+  shop: "KeyB", scoreboard: "CapsLock", chatGlobal: "KeyY", chatTeam: "KeyU", replay: "F6", replayControl: "F7",
+};
 
 /**
- * Where the replay key goes when a settings file has none (it predates the key) or an unusable one: the first of these
- * no other action uses. A file whose user already put another action on F6 keeps all its keys.
+ * Where the replay display key goes when a settings file has none (it predates the key) or an unusable one: the first
+ * of these no earlier action uses. A file whose user already put another action on F6 keeps all its keys.
  */
 export const REPLAY_HOTKEY_FALLBACKS: readonly HotkeyCode[] = ["F6", "F7", "F8", "F9", "F10", "F11"];
+
+/** The same for the replay control key (added after the display key): six candidates against five other keys. */
+export const REPLAY_CONTROL_HOTKEY_FALLBACKS: readonly HotkeyCode[] = ["F7", "F8", "F9", "F10", "F11", "F6"];
+
+/** Keys added after release: instead of their default they take the first free key of their own list. */
+const HOTKEY_FALLBACKS: Partial<Record<HotkeyAction, readonly HotkeyCode[]>> = {
+  replay: REPLAY_HOTKEY_FALLBACKS,
+  replayControl: REPLAY_CONTROL_HOTKEY_FALLBACKS,
+};
 
 const LETTER = /^Key([A-Z])$/;
 const FUNCTION = /^F([1-9]|1[0-2])$/;
@@ -39,6 +51,11 @@ const SHOP_REQUEST = "KeyR";
 /** A key any action may use: letters except R, and F1-F12. Digits and R belong to the open shop. */
 export function isBindableHotkey(code: unknown): code is HotkeyCode {
   return typeof code === "string" && code !== SHOP_REQUEST && (LETTER.test(code) || FUNCTION.test(code));
+}
+
+/** Whether the key types a character into a text field (a letter); F-keys and CapsLock do not. */
+export function isTypableHotkey(code: HotkeyCode): boolean {
+  return LETTER.test(code);
 }
 
 /** A key the scoreboard may use: the shop's keys plus CapsLock. */
@@ -58,18 +75,20 @@ export function hotkeyOwner(hotkeys: HotkeySettings, code: HotkeyCode, except?: 
 /**
  * Each key valid for its action and all different. A key that is invalid, or taken by an earlier action, falls back
  * to its default; when that default is taken too (only a hand-edited file gets there), every key falls back. The
- * replay key, added after the others, instead takes the first free key of REPLAY_HOTKEY_FALLBACKS, so an older file
- * never loses its other keys over it.
+ * replay keys, added after the others, instead take the first free key of their own list (HOTKEY_FALLBACKS), so an
+ * older file never loses its other keys over them.
  */
 export function normalizeHotkeys(value: Partial<Record<HotkeyAction, unknown>> | null | undefined): HotkeySettings {
   const keys: Partial<Record<HotkeyAction, HotkeyCode>> = {};
   const used = new Set<HotkeyCode>();
   for (const action of HOTKEY_ACTIONS) {
     const stored = value?.[action];
-    if (action === "replay") {
-      const key = isBindableFor(action, stored) && !used.has(stored) ? stored : REPLAY_HOTKEY_FALLBACKS.find((candidate) => !used.has(candidate));
-      // Six fallbacks against four other keys: one is always free.
-      keys.replay = key ?? DEFAULT_HOTKEYS.replay;
+    const fallbacks = HOTKEY_FALLBACKS[action];
+    if (fallbacks) {
+      const key = isBindableFor(action, stored) && !used.has(stored) ? stored : fallbacks.find((candidate) => !used.has(candidate));
+      // Six fallbacks against at most five other keys: one is always free.
+      keys[action] = key ?? DEFAULT_HOTKEYS[action];
+      used.add(keys[action]);
       continue;
     }
     const key = isBindableFor(action, stored) && !used.has(stored) ? stored : DEFAULT_HOTKEYS[action];

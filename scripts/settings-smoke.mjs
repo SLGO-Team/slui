@@ -3,7 +3,7 @@ import { DEFAULT_RADAR_PREFERENCES, RADAR_NUMERIC_RANGES } from "../src/features
 import { DEFAULT_APP_SETTINGS, parseSettings, parseSettingsText, serializeSettings, SETTINGS_VERSION } from "../src/platform/settings.ts";
 import { DEFAULT_AUDIO_SETTINGS } from "../src/platform/audioSettings.ts";
 import {
-  DEFAULT_HOTKEYS, HOTKEY_ACTIONS, eventDigit, hotkeyFromEvent, hotkeyLabel, hotkeyOwner, hotkeyVirtualKey, isBindableFor, isBindableHotkey, isBindableScoreboardHotkey,
+  DEFAULT_HOTKEYS, HOTKEY_ACTIONS, eventDigit, hotkeyFromEvent, hotkeyLabel, hotkeyOwner, hotkeyVirtualKey, isBindableFor, isBindableHotkey, isBindableScoreboardHotkey, isTypableHotkey,
 } from "../src/platform/hotkeys.ts";
 import { DEFAULT_OVERLAY_SETTINGS, shouldAutoEnableOverlay } from "../src/platform/overlaySettings.ts";
 
@@ -120,8 +120,8 @@ assert.equal(eventDigit({ keyCode: 0x30, code: "Digit0" }), null, "0 is no slot"
 assert.equal(eventDigit({ keyCode: 229, code: "Digit2" }), 2);
 
 // Scoreboard key (held): the shop's keys plus CapsLock (Rust is_bindable_scoreboard_hotkey).
-assert.deepEqual(DEFAULT_HOTKEYS, { shop: "KeyB", scoreboard: "CapsLock", chatGlobal: "KeyY", chatTeam: "KeyU", replay: "F6" });
-assert.deepEqual(HOTKEY_ACTIONS, ["shop", "scoreboard", "chatGlobal", "chatTeam", "replay"], "the order set_hotkeys takes them in");
+assert.deepEqual(DEFAULT_HOTKEYS, { shop: "KeyB", scoreboard: "CapsLock", chatGlobal: "KeyY", chatTeam: "KeyU", replay: "F6", replayControl: "F7" });
+assert.deepEqual(HOTKEY_ACTIONS, ["shop", "scoreboard", "chatGlobal", "chatTeam", "replay", "replayControl"], "the order set_hotkeys takes them in");
 for (const code of ["CapsLock", "KeyA", "KeyT", "KeyY", "F1", "F12"]) assert.equal(isBindableScoreboardHotkey(code), true, code);
 for (const code of ["Tab", "KeyR", "Digit1", "ShiftLeft", "", null]) assert.equal(isBindableScoreboardHotkey(code), false, String(code));
 assert.equal(isBindableHotkey("CapsLock"), false, "CapsLock never opens the shop or a chat");
@@ -134,8 +134,8 @@ const hotkeysOf = (hotkeys) => parseSettings({ version: SETTINGS_VERSION, hotkey
 const withKeys = (keys) => ({ ...DEFAULT_HOTKEYS, ...keys });
 assert.deepEqual(hotkeysOf({ shop: "KeyB", scoreboard: "KeyT" }), withKeys({ scoreboard: "KeyT" }), "files from before the chat keys");
 assert.deepEqual(hotkeysOf({ shop: "KeyT", scoreboard: "KeyT" }), withKeys({ shop: "KeyT" }), "a shared key goes back to CapsLock");
-assert.deepEqual(hotkeysOf({ shop: "F6", scoreboard: "Tab" }), withKeys({ shop: "F6", replay: "F7" }));
-assert.deepEqual(hotkeysOf({ shop: "F6" }), withKeys({ shop: "F6", replay: "F7" }), "files from before the scoreboard key");
+assert.deepEqual(hotkeysOf({ shop: "F6", scoreboard: "Tab" }), withKeys({ shop: "F6", replay: "F7", replayControl: "F8" }));
+assert.deepEqual(hotkeysOf({ shop: "F6" }), withKeys({ shop: "F6", replay: "F7", replayControl: "F8" }), "files from before the scoreboard key");
 assert.deepEqual(hotkeysOf(withKeys({ chatGlobal: "KeyT", chatTeam: "F2" })), withKeys({ chatGlobal: "KeyT", chatTeam: "F2" }));
 assert.deepEqual(hotkeysOf(withKeys({ shop: "KeyY", chatGlobal: "KeyT" })), withKeys({ shop: "KeyY", chatGlobal: "KeyT" }),
   "Y may open the shop once global chat moved");
@@ -144,19 +144,31 @@ assert.deepEqual(hotkeysOf(withKeys({ chatGlobal: "KeyB" })), DEFAULT_HOTKEYS, "
 assert.deepEqual(hotkeysOf({ shop: "KeyY", scoreboard: "KeyB" }), DEFAULT_HOTKEYS,
   "Y opens the shop, so global chat cannot have its default: every key goes back");
 assert.deepEqual(hotkeysOf(withKeys({ chatGlobal: "CapsLock" })), DEFAULT_HOTKEYS, "CapsLock is the scoreboard's alone");
-// The replay console key came after the others: a file without it (or with an unusable one) gets the first free key of
+// The replay display key came after the others: a file without it (or with an unusable one) gets the first free key of
 // F6, F7, ... and keeps every other key, even when one of them already sits on F6.
 const fourKeys = { shop: "KeyB", scoreboard: "CapsLock", chatGlobal: "KeyY", chatTeam: "KeyU" };
 assert.deepEqual(hotkeysOf(fourKeys), DEFAULT_HOTKEYS, "an older file gets F6");
-assert.deepEqual(hotkeysOf({ ...fourKeys, chatTeam: "F6" }), { ...fourKeys, chatTeam: "F6", replay: "F7" }, "F6 taken: F7, the four kept");
-assert.deepEqual(hotkeysOf({ shop: "F6", scoreboard: "F7", chatGlobal: "F8", chatTeam: "F9" }), { shop: "F6", scoreboard: "F7", chatGlobal: "F8", chatTeam: "F9", replay: "F10" });
+assert.deepEqual(hotkeysOf({ ...fourKeys, chatTeam: "F6" }), { ...fourKeys, chatTeam: "F6", replay: "F7", replayControl: "F8" }, "F6 taken: F7, the four kept");
+assert.deepEqual(hotkeysOf({ shop: "F6", scoreboard: "F7", chatGlobal: "F8", chatTeam: "F9" }),
+  { shop: "F6", scoreboard: "F7", chatGlobal: "F8", chatTeam: "F9", replay: "F10", replayControl: "F11" });
 assert.deepEqual(hotkeysOf(withKeys({ replay: "KeyG" })), withKeys({ replay: "KeyG" }), "any bindable key");
 assert.deepEqual(hotkeysOf(withKeys({ replay: "KeyB" })), DEFAULT_HOTKEYS, "the shop's key: back to F6, the shop keeps B");
 assert.deepEqual(hotkeysOf(withKeys({ replay: "CapsLock" })), DEFAULT_HOTKEYS, "CapsLock is the scoreboard's alone");
 assert.deepEqual(hotkeysOf(withKeys({ replay: "KeyR" })), DEFAULT_HOTKEYS, "R is the shop's");
+// The replay control key came after the display key (12-03-replay-input-control): its own list F7, F8, ..., F11, F6.
+const fiveKeys = { ...fourKeys, replay: "F6" };
+assert.deepEqual(hotkeysOf(fiveKeys), DEFAULT_HOTKEYS, "a file from before the control key gets F7");
+assert.deepEqual(hotkeysOf({ ...fourKeys, replay: "F7" }), { ...fourKeys, replay: "F7", replayControl: "F8" }, "the display key on F7: F8");
+assert.deepEqual(hotkeysOf({ ...fiveKeys, shop: "F7" }), { ...fiveKeys, shop: "F7", replayControl: "F8" }, "F7 taken by the shop: F8, all kept");
+assert.deepEqual(hotkeysOf({ shop: "F7", scoreboard: "F8", chatGlobal: "F9", chatTeam: "F10", replay: "F11" }),
+  { shop: "F7", scoreboard: "F8", chatGlobal: "F9", chatTeam: "F10", replay: "F11", replayControl: "F6" }, "the last free candidate");
+assert.deepEqual(hotkeysOf(withKeys({ replayControl: "KeyG" })), withKeys({ replayControl: "KeyG" }), "any bindable key");
+assert.deepEqual(hotkeysOf(withKeys({ replayControl: "F6" })), DEFAULT_HOTKEYS, "the display key's: back to F7");
+assert.deepEqual(hotkeysOf(withKeys({ replayControl: "CapsLock" })), DEFAULT_HOTKEYS, "CapsLock is the scoreboard's alone");
 assert.equal(hotkeyVirtualKey("F3"), 0x72);
 assert.equal(hotkeyVirtualKey("CapsLock"), 0x14);
 assert.equal(hotkeyLabel("CapsLock"), "Caps Lock");
+assert.deepEqual(["KeyG", "F7", "CapsLock"].map(isTypableHotkey), [true, false, false], "only letters type into a text field");
 
 // The settings page names the action that already holds a key.
 assert.equal(hotkeyOwner(DEFAULT_HOTKEYS, "KeyU", "shop"), "chatTeam");
@@ -167,7 +179,7 @@ assert.equal(hotkeyOwner(DEFAULT_HOTKEYS, "KeyT"), null);
 const custom = {
   overlay: { autoEnableOnConnect: false, worldBlur: false, worldBlurStrength: 2 },
   radar: { ...DEFAULT_RADAR_PREFERENCES, orientation: "heading-up", mapScale: 0.25, hudScale: 1.1, dynamicZoom: true },
-  hotkeys: { shop: "F3", scoreboard: "KeyT", chatGlobal: "KeyY", chatTeam: "F4", replay: "F6" },
+  hotkeys: { shop: "F3", scoreboard: "KeyT", chatGlobal: "KeyY", chatTeam: "F4", replay: "F6", replayControl: "F8" },
   audio: { shopVolume: 0.55 },
 };
 const text = serializeSettings(custom);

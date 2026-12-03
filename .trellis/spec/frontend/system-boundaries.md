@@ -379,8 +379,9 @@ instead of a match; the same session, sidecar and HUD features serve it.
 - Mode: replay mode is entered by the first `replay.state` and is a property of the connection, not a setting. After a
   `sidecar.baseline` the next event decides: the sidecar replays the cached `replay.state` first on a replay server;
   any other event first means a match server, and the HUD clock goes back to the wall clock. `endsMatch` statuses
-  clear the replay state (filters survive). Outside replay mode no replay UI renders and the replay key is ignored
-  (`replay key ignored: not on a replay server`), so a match server looks exactly like before the feature.
+  clear the replay state (filters survive). Outside replay mode no replay UI renders and both replay keys are ignored
+  (`replay key ignored: not on a replay server`, `replay-control key ignored: …`), so a match server looks exactly like
+  before the feature.
 - HUD clock (`replay/clock.ts`, `HudClock`, `hudTimeAt`, `anchorHudClock`): every HUD reducer stamps frames with
   `intake(...).hudMs` and every HUD selector reads HUD time, so `remaining = value - (now - receivedAt)` runs on
   recording time: frozen while paused or with nothing loaded, scaled by the speed, across intro skips, stopped at the
@@ -424,11 +425,21 @@ instead of a match; the same session, sidecar and HUD features serve it.
   end sends `seek 0` then `play`; round stepping is clamped to the first and last round (CS2 `OnStepInterval`), so
   the UI never asks for a round that does not exist.
 - Exit (退出) is `unload`, which affects every viewer of the server: it needs a second click within 3 s.
-- Bar and console: the replay key cycles minimal → full → hidden; only the full bar (the console) takes the mouse and
-  keyboard, like the shop (`overlayInteractive`). The key opens it only while the game holds the foreground (the
-  hook's rule for every overlay key); losing the foreground, Escape (after any open popup or the recordings panel)
-  and input becoming blocked close it back to minimal. With no recording loaded, opening the console opens the
-  recordings panel, which queries page 1 on its first open.
+- Bar display and control (task `12-03-replay-input-control`; `replayBarStep` in `features/replay/model.ts` is the
+  whole state machine, `App` only feeds it keys and events): two independent switches. The display key (F6) cycles
+  minimal → full → hidden and never takes the mouse. The control key (F7) takes the mouse and keyboard like the shop
+  (`overlayInteractive`) and shows the full bar if it was minimal or hidden; pressed again it gives them back and the
+  display stays. Taking control needs the game in the foreground and a live session (the hook's rule for every
+  overlay key). Escape (after any open popup, rename or the recordings panel), losing the foreground, input becoming
+  blocked, the session dropping, the overlay switched off and leaving replay mode only release control; the display
+  key leaving the full bar releases it too, so nothing unseen holds the mouse. Leaving replay mode resets the bar to
+  minimal. Releasing control drops what only means something under it: the bar's popups, tooltip, quit confirmation
+  and an unsent timeline drag; the camera panel's menus, rename, armed confirmations and unsent number edits; the
+  recordings panel. Without control the full bar and camera panel take no pointer (`data-passive`), matching the
+  click-through window in Tauri, and the bar's lowest status line names the control key. With no recording loaded,
+  taking control opens the recordings panel, which queries page 1 on its first open. Only a letter key pressed in a
+  text field counts as typing (`isTypableHotkey`): an F-key there still acts, in the page's own key path as in the
+  Rust hook, so F7 gives control back from a half-typed rename (which is dropped, not committed).
 
 ### 3.0 Real backend adapters
 
@@ -867,22 +878,25 @@ by window label (`?window=home` in a browser preview).
   object and atomic replacement (temporary file written and `sync_all`ed, then renamed), backing up unreadable files as
   `settings.json.bad-<unix-seconds>`. The frontend parses with
   `parseSettings()`, which delegates to `normalizeRadarPreferences()` and
-  `normalizeHotkeys()`. Five keys are configurable: shop (B), scoreboard
-  (CapsLock), global chat (Y), team chat (U) and the demo replay console (F6;
-  the SCP:SL client keeps F1, F3 (debug screen) and F4 (debug log)).
+  `normalizeHotkeys()`. Six keys are configurable: shop (B), scoreboard
+  (CapsLock), global chat (Y), team chat (U), the demo bar's display (F6) and
+  its control (F7) (the SCP:SL client keeps F1, F3 (debug screen) and F4
+  (debug log)).
   The shop, chat and replay keys are
   letters except R and F1-F12; digits (item selection) and R (teammate
   request) are reserved for the open shop. The
-  scoreboard key adds CapsLock (Tab is the SCP:SL inventory). All five differ: a
+  scoreboard key adds CapsLock (Tab is the SCP:SL inventory). All six differ: a
   key that is invalid or taken by an earlier action (`HOTKEY_ACTIONS` order)
   recovers to its default, and if that default is taken too every key recovers.
   A key added after release must not cost a player their existing keys: the
-  replay key, missing from older files, is not under that rule but takes the
-  first key of `REPLAY_HOTKEY_FALLBACKS` (F6-F11) no other action uses, so a
-  file that already put another action on F6 keeps it and gets F7. A future
-  key follows the same pattern (its own fallback list, appended last to
-  `HOTKEY_ACTIONS`, a `settings-smoke` case for an old file and for a file
-  whose user took its default).
+  replay keys, missing from older files, are not under that rule but take the
+  first key of their own list in `HOTKEY_FALLBACKS` no earlier action uses
+  (display `REPLAY_HOTKEY_FALLBACKS` F6-F11, control
+  `REPLAY_CONTROL_HOTKEY_FALLBACKS` F7-F11 then F6), so a file that already put
+  another action on F6 keeps it and gets F7 (and the control key F8). A future
+  key follows the same pattern (its own list in `HOTKEY_FALLBACKS`, appended
+  last to `HOTKEY_ACTIONS`, a `settings-smoke` case for an old file and for a
+  file whose user took its default).
   `hotkeys.ts` and the Rust `is_bindable_hotkey()` /
   `is_bindable_scoreboard_hotkey()` / `validate_hotkeys()` must accept the same
   sets, and `overlayShortcutFor()` must match the hook's `overlay_shortcut()`.
