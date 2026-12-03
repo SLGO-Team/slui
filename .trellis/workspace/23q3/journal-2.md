@@ -71,3 +71,25 @@ SLUI 回放运镜面板：右侧停靠的镜头面板（标签、镜头视角、
 ### Status
 
 [OK] **Completed**
+
+
+## Session 89: 回放操控键：显示与操控分离
+<!-- trellis-session: v=2 fp=6d5be0b932a717c1 -->
+
+**Date**: 2026-12-03
+**Task**: 回放操控键：显示与操控分离
+**Branch**: `feat/replay-input-control`
+
+### Summary
+
+F6 只切回放栏显示（简洁/完整/隐藏），新增可设置的回放操控键 F7 接管/交还鼠标键盘且界面不变；Esc、失去前台、输入阻止只交还操控；交还时关菜单、取消改名与未提交的拖动；完整栏未操控时提示按 F7；设置页、Rust 钩子、备选键规则；字母键在输入框里才算打字。同时建父任务与精细定位子任务（PRD）。fake-plugin --replay 自测 AC1-AC6 通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `d93a633` | feat(replay): separate the demo bar's display and control keys |
+
+### Status
+
+[OK] **Completed**
