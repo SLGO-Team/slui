@@ -882,6 +882,25 @@ design §12 and task `11-17-demo-replay-bar-fixes` (CS2 behaviour read from the 
   (selected 4px), its first-to-last span as a 4px `#ffffff40` strip under the bands; other kinds have no span (v0
   README). Number fields drag (step per design px) and send once on release, click to type; Esc in an input or menu
   closes only that. The plugin is the authority: refusals show on the bar's status line.
+- Camera script page (SLGO, no CS2 counterpart; task `12-04-replay-camera-script`, layout confirmed by the user
+  2026-12-04): the panel's first tab 「脚本」 (film icon `film.svg`, a 1px `#ffffff28` divider on its right, outside the
+  scrolling shot tabs) switches the panel to the script; a shot tab switches back (the page lives in `App`). On the
+  script page the header switch is 「按脚本播」 (`directing`; off and disabled while the script is empty) instead of
+  镜头视角. Below: 「步骤 n / 64」 with a two-click 清空; step rows in the key-row style (number, `mm:ss.fff`, the target:
+  camera icon + shot name / the player's name in their faction colour + a 12px `#ffffff8c` 第一视角 / 自由视角), the step
+  playback is on marked by a 2px white inset bar on the left and a white play mark before the row menu (设为此刻,
+  删除); a click selects the step and pauses there (`seek position_ms`). The selected step's editor: 时刻 (drag one
+  recorded frame, `1000 / 60` ms, per design px; click to type `mm:ss.fff`) beside a small 设为此刻 button, and 目标
+  as a full-width select whose menu groups 镜头 / 第一视角 / 自由视角 (12px `#9a9a9a` group titles, 1px `#ffffff28`
+  separators, player names in faction colours). Footer: 「＋ 加一步」 (primary; at the current position, the target
+  being what the viewer watches: camera view's shot, else the first-person player, else the free camera) and
+  「▶ 预览脚本」. When the plugin stops the script because the viewer picked a view of their own, the status line says so
+  until the switch is turned on again. Timeline: each step a 2px white line from 10px above the band to the track
+  (34px) under a 10x6 downward white triangle, the selected step 4px, on both pages (the selected shot's key ticks
+  only on the shot page); a script spans seconds, so on a long recording the steps bunch up and the zoomed timeline
+  shows them apart: a full-height 2px white line per step (selected 4px) with a 「序号 · 目标」 chip (12px, `#00000099`
+  fill, radius 2) at the top right in the strip above the ticks. While the viewer follows the script the bar's
+  next-kill jump only seeks (a point-of-view change would stop the script).
 - No text shadow. Mock preview: `npm run dev:mock` with `?replay=playing|paused|idle|loading|error` (the preview
   background on, first person on slot 0, HUD debug scenes off); in mock mode `window.__SLUI_REPLAY_DEBUG__.send(command)`
   sends any replay command. Review set: minimal, full, recordings panel, loading, load failure, end, at 1920x1080.

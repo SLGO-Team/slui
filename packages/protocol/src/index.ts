@@ -792,6 +792,8 @@ export const MAX_REPLAY_CAMERA_SHOTS = 32;
 export const MAX_REPLAY_CAMERA_KEYS = 256;
 /** Points of one shot's minimap polyline (`preview_path`). */
 export const MAX_REPLAY_CAMERA_PATH_POINTS = 200;
+/** Steps of a recording's camera script (`replay.camera` `script`). */
+export const MAX_REPLAY_CAMERA_SCRIPT_STEPS = 64;
 /** Shot names: 1-16 of `A-Z a-z 0-9 _ -`, none of `REPLAY_CAMERA_RESERVED_NAMES` (any case), unique ignoring case. */
 export const MAX_REPLAY_CAMERA_NAME_LENGTH = 16;
 export const REPLAY_CAMERA_RESERVED_NAMES = ["free", "all", "here", "now"] as const;
@@ -873,6 +875,19 @@ export type ReplayCameraShot = {
   /** The camera's track for the minimap, ordered by `at_ms`; empty when the plugin cannot place it yet. */
   preview_path: ReplayCameraPathPoint[];
 };
+/**
+ * Where a camera script step puts the viewer: a shot (camera view, `shot` names one of `shots` exactly), a recorded
+ * player's first person (`slot`), or the free camera.
+ */
+export type ReplayCameraScriptTarget =
+  | { kind: "shot"; shot: string }
+  | { kind: "player"; slot: number }
+  | { kind: "free" };
+/**
+ * One step of the camera script: when playback passes recording time `at_ms` the viewers who follow the script switch
+ * to `target`; after a seek they are put on the last step at or before the position (none before the first step).
+ */
+export type ReplayCameraScriptStep = { at_ms: number; target: ReplayCameraScriptTarget };
 /** `replay.camera`: the loaded recording's camera shots as one viewer sees them (README "Replay camera"). */
 export type ReplayCamera = {
   /** The loaded recording, or null (then no shots and nothing selected or viewed). */
@@ -890,6 +905,10 @@ export type ReplayCamera = {
   /** The shot this viewer watches through (camera view), or null. */
   viewing: string | null;
   shots: ReplayCameraShot[];
+  /** The recording's camera script, shared by every viewer; `at_ms` strictly increasing. Absent from older plugins: []. */
+  script: ReplayCameraScriptStep[];
+  /** This viewer follows the script (their own switch, not saved). Absent from older plugins: false. */
+  directing: boolean;
 };
 
 /**
@@ -1017,8 +1036,9 @@ export type ReplayUnpinCommand = { kind: "command.replay.unpin"; command_id: str
 export const REPLAY_CAMERA_KEY_FIELDS = ["x", "y", "z", "yaw", "pitch", "at_ms"] as const;
 export type ReplayCameraKeyField = (typeof REPLAY_CAMERA_KEY_FIELDS)[number];
 /**
- * One camera edit (README "Replay camera", "Camera commands"). Every action but `create` and `path_display` names its
- * `shot` and selects it for the sender; `index` addresses `keys` of the latest `replay.camera` (0-based).
+ * One camera edit (README "Replay camera", "Camera commands"). Every action but `create`, `path_display` and the
+ * `script_*` ones names its `shot` and selects it for the sender; `index` addresses `keys` of the latest
+ * `replay.camera` (0-based), or `script` for the script actions.
  */
 export type ReplayCameraAction =
   /** `position`: the new shot's kind (default `path`); `name` defaults to the next free `camN`. */
@@ -1043,7 +1063,14 @@ export type ReplayCameraAction =
   | { action: "aim"; shot: string; aim: "slot"; slot: number }
   | { action: "aim"; shot: string; aim: "heading"; pitch?: number }
   | { action: "aim"; shot: string; aim: "view"; reverse: boolean }
-  | { action: "path_display"; on: boolean };
+  | { action: "path_display"; on: boolean }
+  /** Script edits (no `shot`, the selection stays); `index` addresses `script` of the latest `replay.camera`. */
+  | { action: "script_add"; target: ReplayCameraScriptTarget }
+  | { action: "script_set_now" | "script_delete"; index: number }
+  | { action: "script_set_time"; index: number; at_ms: number }
+  | { action: "script_set_target"; index: number; target: ReplayCameraScriptTarget }
+  | { action: "script_clear" | "script_preview" }
+  | { action: "script_direct"; on: boolean };
 export type ReplayCameraCommand = { kind: "command.replay.camera"; command_id: string } & ReplayCameraAction;
 export type ReplayCommand =
   | ReplayCatalogCommand
@@ -2172,7 +2199,10 @@ export function parseReplayCatalog(payload: unknown): ParseResult<ReplayCatalog>
   return { ok: true, value: payload as unknown as ReplayCatalog };
 }
 
-const REPLAY_CAMERA_KEYS = new Set(["match_id", "loading", "tracks_loading", "save_failed", "path_display", "selected", "viewing", "shots"]);
+/** Required fields of replay.camera; `script` and `directing` (added with the camera script) may be absent from older plugins. */
+const REPLAY_CAMERA_REQUIRED_KEYS = new Set(["match_id", "loading", "tracks_loading", "save_failed", "path_display", "selected", "viewing", "shots"]);
+const REPLAY_CAMERA_KEYS = new Set([...REPLAY_CAMERA_REQUIRED_KEYS, "script", "directing"]);
+const REPLAY_CAMERA_STEP_KEYS = new Set(["at_ms", "target"]);
 const REPLAY_CAMERA_SHOT_KEYS = new Set(["name", "position", "aim", "keys", "preview_path"]);
 const REPLAY_CAMERA_FOLLOW_KEYS = new Set(["kind", "slot", "back", "up", "side", "tau", "preset", "throws", "throw_speed"]);
 const REPLAY_CAMERA_ORBIT_KEYS = new Set(["kind", "center", "radius", "period", "height", "t0_ms", "tau"]);
@@ -2253,8 +2283,33 @@ function isReplayCameraShot(value: unknown): value is ReplayCameraShot {
       && isReplayMs(point.at_ms) && isCameraCoordinate(point.x) && isCameraCoordinate(point.y) && isCameraCoordinate(point.z), atMs);
 }
 
+/** A script target's own fields (`shot` names are checked against the shots by the caller). */
+function isReplayCameraScriptTarget(value: unknown): value is ReplayCameraScriptTarget {
+  if (!isRecord(value)) return false;
+  switch (value.kind) {
+    case "shot": return hasOnlyKeys(value, new Set(["kind", "shot"])) && isReplayCameraName(value.shot);
+    case "player": return hasOnlyKeys(value, new Set(["kind", "slot"])) && isReplaySlot(value.slot);
+    case "free": return hasOnlyKeys(value, new Set(["kind"]));
+    default: return false;
+  }
+}
+
+/** The script: at most MAX_REPLAY_CAMERA_SCRIPT_STEPS, times strictly increasing, shot targets naming a shot exactly. */
+function isReplayCameraScript(value: unknown, shots: readonly ReplayCameraShot[]): value is ReplayCameraScriptStep[] {
+  if (!Array.isArray(value) || value.length > MAX_REPLAY_CAMERA_SCRIPT_STEPS) return false;
+  let previous = -1;
+  for (const step of value) {
+    if (!isRecord(step) || !hasOnlyKeys(step, REPLAY_CAMERA_STEP_KEYS) || !hasAllKeys(step, REPLAY_CAMERA_STEP_KEYS) || !isReplayMs(step.at_ms)
+      || step.at_ms <= previous || !isReplayCameraScriptTarget(step.target)) return false;
+    const target = step.target;
+    if (target.kind === "shot" && !shots.some((shot) => shot.name === target.shot)) return false;
+    previous = step.at_ms;
+  }
+  return true;
+}
+
 export function parseReplayCamera(payload: unknown): ParseResult<ReplayCamera> {
-  if (!isRecord(payload) || !hasOnlyKeys(payload, REPLAY_CAMERA_KEYS) || !hasAllKeys(payload, REPLAY_CAMERA_KEYS)) return error("invalid-payload", "Replay camera is invalid");
+  if (!isRecord(payload) || !hasOnlyKeys(payload, REPLAY_CAMERA_KEYS) || !hasAllKeys(payload, REPLAY_CAMERA_REQUIRED_KEYS)) return error("invalid-payload", "Replay camera is invalid");
   const { match_id: matchId, shots, selected, viewing } = payload;
   if (!(matchId === null || isReplayText(matchId)) || typeof payload.loading !== "boolean" || typeof payload.tracks_loading !== "boolean"
     || typeof payload.save_failed !== "boolean" || typeof payload.path_display !== "boolean") return error("invalid-payload", "Replay camera status is invalid");
@@ -2267,7 +2322,11 @@ export function parseReplayCamera(payload: unknown): ParseResult<ReplayCamera> {
   if ((matchId === null || payload.loading) && shots.length > 0) return error("invalid-payload", "Replay camera shots need a loaded camera file");
   const isShotName = (name: unknown) => name === null || shots.some((shot: ReplayCameraShot) => shot.name === name);
   if (!isShotName(selected) || !isShotName(viewing)) return error("invalid-payload", "Replay camera selection is not a shot");
-  return { ok: true, value: payload as unknown as ReplayCamera };
+  const script = payload.script ?? [];
+  const directing = payload.directing ?? false;
+  if (!isReplayCameraScript(script, shots as ReplayCameraShot[]) || typeof directing !== "boolean") return error("invalid-payload", "Replay camera script is invalid");
+  if ((matchId === null || payload.loading) && (script.length > 0 || directing)) return error("invalid-payload", "Replay camera script needs a loaded camera file");
+  return { ok: true, value: { ...payload, script, directing } as unknown as ReplayCamera };
 }
 
 const REPLAY_SIMPLE_ACTIONS: readonly unknown[] = ["play", "pause", "toggle"];
@@ -2318,6 +2377,9 @@ function isReplayCameraAction(command: Record<string, unknown>): boolean {
   /** Allowed fields, then the shot and index every key action names. */
   const shotFields = (...keys: string[]) => fields("shot", ...keys) && isReplayCameraName(command.shot);
   const indexFields = (...keys: string[]) => shotFields("index", ...keys) && Number.isInteger(command.index) && Number(command.index) >= 0 && Number(command.index) < MAX_REPLAY_CAMERA_KEYS;
+  /** Allowed fields, then the script step `index` every step action names. */
+  const stepFields = (...keys: string[]) => fields("index", ...keys) && Number.isInteger(command.index) && Number(command.index) >= 0
+    && Number(command.index) < MAX_REPLAY_CAMERA_SCRIPT_STEPS;
   const optional = (key: string, ok: (value: unknown) => boolean) => command[key] === undefined || ok(command[key]);
   if (REPLAY_CAMERA_SHOT_ACTIONS.includes(action)) return shotFields();
   if (REPLAY_CAMERA_INDEX_ACTIONS.includes(action)) return indexFields();
@@ -2362,6 +2424,14 @@ function isReplayCameraAction(command: Record<string, unknown>): boolean {
         default: return false;
       }
     case "path_display": return fields("on") && typeof command.on === "boolean";
+    case "script_add": return fields("target") && isReplayCameraScriptTarget(command.target);
+    case "script_set_now":
+    case "script_delete": return stepFields();
+    case "script_set_time": return stepFields("at_ms") && isReplayMs(command.at_ms);
+    case "script_set_target": return stepFields("target") && isReplayCameraScriptTarget(command.target);
+    case "script_clear":
+    case "script_preview": return fields();
+    case "script_direct": return fields("on") && typeof command.on === "boolean";
     default: return false;
   }
 }

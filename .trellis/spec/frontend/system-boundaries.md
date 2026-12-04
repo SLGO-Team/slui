@@ -452,7 +452,16 @@ instead of a match; the same session, sidecar and HUD features serve it.
   microseconds with jitter, so only the plugin can count them (v0 README `command.replay.control`). A typed time is
   sent as `position_ms`, which the plugin resolves to the frame shown during that millisecond, so typing the shown
   time returns to the same frame. The previous / next key buttons pick the key like the plugin's `key_step` and then
-  do what a click on the panel's key row does (`gotoCameraKey`: select it, `key_goto`).
+  do what a click on the panel's key row does (`gotoCameraKey`: select it, `key_goto`). On the camera panel's script
+  page they step through the script's cut points instead (a step row click: select it, `pause`, `seek position_ms`),
+  and the zoomed timeline snaps drags to cut points as to keys, so a cut lines up with a frame by stepping there and
+  pressing 设为此刻 (`script_set_now`, the plugin's own position).
+- Camera script (task `12-04-replay-camera-script`): `replay.camera` carries the recording's `script` and this
+  viewer's `directing`; both may be absent from an older plugin and read as `[]` / `false` (`parseReplayCamera`). The
+  plugin owns every switch (a script follower is moved by the plugin as playback passes a step and after a seek or an
+  edit, with the same hard cuts as cut keys); SLUI only edits the steps (`script_*` actions), shows the current step
+  from its own clock and switches `directing`. A pov command from the bar stops the script for the viewer, so the
+  next-kill jump does not spectate while directing; SLUI's highlight jumps only seek and keep it.
 
 ### 3.0 Real backend adapters
 

@@ -63,6 +63,13 @@
           { "at_ms": 70000, "x": 124, "y": -98, "z": 96 }
         ]
       }
-    ]
+    ],
+    "script": [
+      { "at_ms": 58000, "target": { "kind": "shot", "shot": "cam1" } },
+      { "at_ms": 62000, "target": { "kind": "shot", "shot": "kestrel" } },
+      { "at_ms": 65500, "target": { "kind": "player", "slot": 2 } },
+      { "at_ms": 70000, "target": { "kind": "free" } }
+    ],
+    "directing": false
   }
 }

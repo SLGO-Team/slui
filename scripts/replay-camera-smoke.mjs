@@ -5,11 +5,13 @@ import { replayCommandLabel } from "../src/features/replay/commands.ts";
 import {
   cameraAim, cameraCreate, cameraDelete, cameraFollow, cameraFollowOffsets, cameraKeyAdd, cameraKeyClear, cameraKeyCopy, cameraKeyCut, cameraKeyDelete,
   cameraKeyGoto, cameraKeyInterp, cameraKeySetHere, cameraKeySetNow, cameraKeySpeed, cameraKeyValue, cameraLeaveView, cameraOrbit, cameraPathDisplay,
-  cameraPreview, cameraRename, cameraSelect, cameraThrows, cameraView,
+  cameraPreview, cameraRename, cameraScriptAdd, cameraScriptClear, cameraScriptDelete, cameraScriptDirect, cameraScriptPreview, cameraScriptSetNow,
+  cameraScriptSetTarget, cameraScriptSetTime, cameraSelect, cameraThrows, cameraView,
 } from "../src/features/replay/camera/commands.ts";
 import {
   CAMERA_KEY_COLORS, cameraAimLabel, cameraAimOptions, cameraAimValue, cameraRadarPath, cameraTargetSlot, cameraTimelineMarks, clampField, clampOrbitPeriod,
-  formatKeyTime, KEY_FIELDS, parseKeyTime, selectCameraPanel, shotTargetSlot, shotUsesTarget, validateShotName,
+  formatKeyTime, KEY_FIELDS, parseKeyTime, sameScriptTarget, scriptAddTarget, scriptCurrentIndex, scriptFineSteps, scriptTargetKey, scriptTimelineMarks,
+  selectCameraPanel, selectScriptPanel, shotTargetSlot, shotUsesTarget, validateShotName,
 } from "../src/features/replay/camera/model.ts";
 
 // The replay camera panel (task 12-03-replay-camera-panel): the view the panel, the timeline and the radar draw from
@@ -105,6 +107,9 @@ const commands = [
   cameraFollowOffsets("kestrel", 2, 1.4, 0.1, -0.55), cameraThrows("kestrel", true), cameraThrows("kestrel", true, 0), cameraThrows("kestrel", true, 0.5),
   cameraThrows("kestrel", false), cameraOrbit("orbit-a", 1), cameraOrbit("orbit-a", 1, { radius: 6, period: -12 }), cameraOrbit("orbit-a", "here"),
   ...["path", "slot", "object", "here", "heading", "view", "view_back"].map((aim) => cameraAim("cam1", aim, 3)), cameraAim("kestrel", "heading", null, -8),
+  cameraScriptAdd({ kind: "shot", shot: "cam1" }), cameraScriptAdd({ kind: "player", slot: 2 }), cameraScriptAdd({ kind: "free" }), cameraScriptSetNow(1),
+  cameraScriptSetTime(0, 65_500.4), cameraScriptSetTarget(2, { kind: "free" }), cameraScriptDelete(3), cameraScriptClear(), cameraScriptDirect(true),
+  cameraScriptDirect(false), cameraScriptPreview(),
 ];
 for (const command of commands) {
   const parsed = parseCommand(command);
@@ -116,5 +121,39 @@ const back = cameraAim("kestrel", "view_back");
 assert.deepEqual([back.aim, back.reverse], ["view", true]);
 assert.equal("throw_speed" in cameraThrows("kestrel", false), false, "off sends no speed");
 assert.equal(replayCommandLabel(cameraKeyAdd("cam1")), "运镜");
+assert.equal(cameraScriptSetTime(0, 65_500.4).at_ms, 65_500, "step times go out as whole milliseconds");
+assert.equal("shot" in cameraScriptAdd({ kind: "free" }), false, "script actions name no shot");
 
-console.log("replay camera smoke: times, panel view, aims, targets, names, timeline marks, radar path, fields and commands ok");
+// The camera script (task 12-04-replay-camera-script): 58 s cam1 → 62 s kestrel → 65.5 s slot 2 → 70 s free.
+const script = camera.script;
+assert.deepEqual(script.map((step) => step.at_ms), [58_000, 62_000, 65_500, 70_000]);
+assert.equal(scriptCurrentIndex(script, 57_999), null, "nothing before the first step");
+assert.equal(scriptCurrentIndex(script, 58_000), 0, "a step counts from its own millisecond");
+assert.equal(scriptCurrentIndex(script, 64_000), 1);
+assert.equal(scriptCurrentIndex(script, 999_000), 3);
+const scriptView = selectScriptPanel(camera, 64_000, 65_500);
+assert.deepEqual(scriptView.rows.map((row) => [row.time, row.current]),
+  [["00:58.000", false], ["01:02.000", true], ["01:05.500", false], ["01:10.000", false]]);
+assert.equal(scriptView.selectedStep, 2, "the selection is kept by time");
+assert.equal(scriptView.currentStep, 1);
+assert.equal(scriptView.directing, false);
+assert.equal(scriptView.full, false);
+assert.equal(selectScriptPanel(camera, 0, 1).selectedStep, null, "a time no step has selects nothing");
+assert.equal(selectScriptPanel({ script: Array.from({ length: 64 }, (_, i) => ({ at_ms: i, target: { kind: "free" } })), directing: true }, 0, null).full, true);
+assert.deepEqual(scriptAddTarget("kestrel", 2), { kind: "shot", shot: "kestrel" }, "camera view first");
+assert.deepEqual(scriptAddTarget(null, 2), { kind: "player", slot: 2 });
+assert.deepEqual(scriptAddTarget(null, null), { kind: "free" });
+assert.equal(sameScriptTarget({ kind: "player", slot: 2 }, { kind: "player", slot: 2 }), true);
+assert.equal(sameScriptTarget({ kind: "shot", shot: "cam1" }, { kind: "shot", shot: "kestrel" }), false);
+assert.equal(sameScriptTarget({ kind: "free" }, { kind: "player", slot: 0 }), false);
+assert.deepEqual(script.map((step) => scriptTargetKey(step.target)), ["shot:cam1", "shot:kestrel", "player:2", "free"]);
+assert.deepEqual(scriptTimelineMarks(script, 100_000, 1), [
+  { at: 0.58, selected: false }, { at: 0.62, selected: true }, { at: 0.655, selected: false }, { at: 0.7, selected: false },
+]);
+assert.equal(scriptTimelineMarks([], 100_000, null), null, "no steps, no marks");
+assert.deepEqual(scriptFineSteps(script, 2, (target) => ({ text: target.kind === "free" ? "自由" : target.kind === "shot" ? target.shot : "Kestrel", color: target.kind === "player" ? "red" : null }))
+  ?.map((step) => [step.atMs, step.number, step.text, step.color, step.selected]), [
+  [58_000, 1, "cam1", null, false], [62_000, 2, "kestrel", null, false], [65_500, 3, "Kestrel", "red", true], [70_000, 4, "自由", null, false],
+]);
+
+console.log("replay camera smoke: times, panel view, aims, targets, names, timeline marks, radar path, fields, commands and the camera script ok");

@@ -1,5 +1,6 @@
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
 import { FINE_HALF_WINDOW_MS, FINE_SNAP_PX, fineRulerTicks, formatRulerSecond, quantizeToFrames, snapToKey } from "./fineSeek.ts";
+import type { ScriptFineStep } from "./camera/model.ts";
 
 // SLGO's zoomed timeline (task 12-03-replay-fine-seek, layout approved 2026-12-04): a 44px strip over the full bar,
 // ±5 s around a fixed playhead, 100 ms ticks, the selected path shot's keys as diamonds. CS2 has no such control; it
@@ -25,6 +26,8 @@ export type ReplayFineRulerProps = {
   scale: number;
   /** The selected path shot's keys (sorted by time), or null. */
   keys: readonly FineRulerKey[] | null;
+  /** The camera script's cut points (task 12-04-replay-camera-script), or null. */
+  steps?: readonly ScriptFineStep[] | null;
   operable: boolean;
   /** The position the bar shows (an optimistic or previewed one included). */
   shownMs(): number;
@@ -37,7 +40,7 @@ export type ReplayFineRulerProps = {
   rootRef?: Ref<HTMLDivElement>;
 };
 
-export function ReplayFineRuler({ ref, durationMs, scale, keys, operable, shownMs, onScrub, start, end, rootRef }: ReplayFineRulerProps) {
+export function ReplayFineRuler({ ref, durationMs, scale, keys, steps = null, operable, shownMs, onScrub, start, end, rootRef }: ReplayFineRulerProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const [widthPx, setWidthPx] = useState(0);
@@ -72,7 +75,8 @@ export function ReplayFineRuler({ ref, durationMs, scale, keys, operable, shownM
   useLayoutEffect(() => paint(shownMs()));
 
   const ticks = useMemo(() => fineRulerTicks(baseMs - TICK_SPAN_MS, baseMs + TICK_SPAN_MS, durationMs), [baseMs, durationMs]);
-  const keyTimes = useMemo(() => keys?.map((key) => key.atMs) ?? [], [keys]);
+  // Drags snap to camera keys and to the script's cut points alike.
+  const keyTimes = useMemo(() => [...(keys?.map((key) => key.atMs) ?? []), ...(steps?.map((step) => step.atMs) ?? [])], [keys, steps]);
   const span = keys && keys.length > 1 ? { start: keys[0].atMs, end: keys[keys.length - 1].atMs } : null;
   const at = (ms: number) => ({ "--x": `${(ms - baseMs) * pxPerMs}px` }) as CSSProperties;
 
@@ -128,6 +132,11 @@ export function ReplayFineRuler({ ref, durationMs, scale, keys, operable, shownM
           {keys?.map((key, index) => (
             <span key={`${key.atMs}-${index}`} className="replay-fine__key" data-selected={key.selected || undefined}
               style={{ ...at(key.atMs), "--key-color": key.color } as CSSProperties} />
+          ))}
+          {steps?.map((step) => (
+            <span key={`step-${step.atMs}`} className="replay-fine__step" data-selected={step.selected || undefined} style={at(step.atMs)}>
+              <span className="replay-fine__step-chip">{step.number} · <span style={step.color ? { color: step.color } : undefined}>{step.text}</span></span>
+            </span>
           ))}
         </div>
         <span className="replay-fine__playhead" aria-hidden="true" />

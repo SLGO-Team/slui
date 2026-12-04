@@ -1,0 +1,6 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-script-direct-1",
+  "action": "script_direct",
+  "on": true
+}

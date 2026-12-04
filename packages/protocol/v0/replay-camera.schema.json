@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://slgo.dev/slui/protocol/v0/replay-camera.schema.json",
   "title": "SLGO demo replay camera (replay.camera)",
-  "description": "The loaded recording's camera shots as one viewer sees them; one recipient per publish, cached and replayed after the baseline. Rules the schema cannot express (parseReplayCamera): shot names unique ignoring case and none of free/all/here/now; selected and viewing name a shot; keys and preview_path ordered by at_ms; aim path only on a path shot, target_view only on follow/mount; no shots while match_id is null or loading.",
+  "description": "The loaded recording's camera shots as one viewer sees them; one recipient per publish, cached and replayed after the baseline. Rules the schema cannot express (parseReplayCamera): shot names unique ignoring case and none of free/all/here/now; selected and viewing name a shot; keys and preview_path ordered by at_ms; aim path only on a path shot, target_view only on follow/mount; no shots while match_id is null or loading; script at_ms strictly increasing, a shot target names a shot exactly, no script or directing while match_id is null or loading. script and directing may be absent (older plugins): [] / false.",
   "type": "object",
   "additionalProperties": false,
   "required": ["match_id", "loading", "tracks_loading", "save_failed", "path_display", "selected", "viewing", "shots"],
@@ -14,9 +14,20 @@
     "path_display": { "description": "The in-game path display, shared by every viewer.", "type": "boolean" },
     "selected": { "description": "This viewer's selected shot.", "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/name" }] },
     "viewing": { "description": "The shot this viewer watches through (camera view).", "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/name" }] },
-    "shots": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/shot" } }
+    "shots": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/shot" } },
+    "script": { "description": "The recording's camera script, shared by every viewer: viewers who follow it switch to a step's target when playback passes its at_ms.", "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/scriptStep" } },
+    "directing": { "description": "This viewer follows the script (their own switch, not saved).", "type": "boolean" }
   },
   "$defs": {
+    "scriptStep": { "type": "object", "additionalProperties": false, "required": ["at_ms", "target"], "properties": { "at_ms": { "$ref": "#/$defs/ms" }, "target": { "$ref": "#/$defs/scriptTarget" } } },
+    "scriptTarget": {
+      "description": "A shot (camera view), a recorded player's first person, or the free camera.",
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind", "shot"], "properties": { "kind": { "const": "shot" }, "shot": { "$ref": "#/$defs/name" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "slot"], "properties": { "kind": { "const": "player" }, "slot": { "$ref": "#/$defs/slot" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "free" } } }
+      ]
+    },
     "name": { "description": "1-16 of A-Z a-z 0-9 _ -.", "type": "string", "pattern": "^[A-Za-z0-9_-]{1,16}$" },
     "ms": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
     "coordinate": { "description": "World metres (Unity axes, as the minimap's).", "type": "number", "minimum": -5000, "maximum": 5000 },

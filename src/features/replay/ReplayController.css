@@ -195,6 +195,36 @@
   left: calc(var(--at) * (100% - 16px) + 6px);
 }
 
+/* The camera script's cut points (task 12-04-replay-camera-script): a white line from above the band to the track
+   with a small downward triangle on top; the selected step wider. Taller than the key ticks so both read at once. */
+.replay-script-step {
+  position: absolute;
+  top: 10px;
+  width: 2px;
+  height: 34px;
+  left: calc(var(--at) * (100% - 16px) + 7px);
+  background-color: #fff;
+}
+
+.replay-script-step::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: -4px;
+  border-top: 6px solid #fff;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+}
+
+.replay-script-step[data-selected] {
+  width: 4px;
+  margin-left: -1px;
+}
+
+.replay-script-step[data-selected]::before {
+  left: -3px;
+}
+
 /* .highlight-icon 22px, wash #707070 with brightness 0.8 in the CSS, but in-game captures measure ~#6e6e6e (the
    capture is the authority); hover lifts 2px, scales 1.2 and brightens. */
 .replay-highlight-icon {

@@ -1,0 +1,9 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-script-add-1",
+  "action": "script_add",
+  "target": {
+    "kind": "shot",
+    "shot": "kestrel"
+  }
+}

@@ -5,6 +5,7 @@ import {
   type ReplayCameraInterp,
   type ReplayCameraKeyField,
   type ReplayCameraPreset,
+  type ReplayCameraScriptTarget,
   type ReplayPovCommand,
 } from "../../../contracts/index.ts";
 
@@ -70,3 +71,14 @@ export function cameraAim(shot: string, aim: CameraAimChoice, slot: number | nul
     case "view_back": return camera({ action: "aim", shot, aim: "view", reverse: true });
   }
 }
+
+// The camera script (task 12-04-replay-camera-script): `index` addresses `script` of the latest replay.camera.
+export const cameraScriptAdd = (target: ReplayCameraScriptTarget) => camera({ action: "script_add", target });
+export const cameraScriptSetNow = (index: number) => camera({ action: "script_set_now", index });
+export const cameraScriptSetTime = (index: number, atMs: number) => camera({ action: "script_set_time", index, at_ms: Math.max(0, Math.round(atMs)) });
+export const cameraScriptSetTarget = (index: number, target: ReplayCameraScriptTarget) => camera({ action: "script_set_target", index, target });
+export const cameraScriptDelete = (index: number) => camera({ action: "script_delete", index });
+export const cameraScriptClear = () => camera({ action: "script_clear" });
+/** Follow the script (the plugin puts the sender on the current step at once) or stop. */
+export const cameraScriptDirect = (on: boolean) => camera({ action: "script_direct", on });
+export const cameraScriptPreview = () => camera({ action: "script_preview" });

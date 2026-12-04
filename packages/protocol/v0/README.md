@@ -609,8 +609,10 @@ for every rule; SLUI shows and edits.
 replayed after the baseline right after `replay.state`, `round_id: null`.
 Nothing in it ages (times are recording positions, not durations), so
 `sent_at` is optional and a replayed copy is unchanged. Payload `{ match_id,
-loading, tracks_loading, save_failed, path_display, selected, viewing, shots }`,
-all required; every object rejects unknown fields:
+loading, tracks_loading, save_failed, path_display, selected, viewing, shots,
+script, directing }`, all required except `script` and `directing` (added with
+the camera script: a payload without them, from an older plugin, reads as
+`[]` / `false`); every object rejects unknown fields:
 
 - `match_id`: the loaded recording, or `null` with nothing loaded (then
   `shots` is empty and `selected` / `viewing` are `null`).
@@ -662,6 +664,23 @@ shot may carry keys (they survive switching to another kind), only a `path`
 shot uses them. A shot's time span on the timeline is its first and last
 key; other kinds have none.
 
+`script` (at most `MAX_REPLAY_CAMERA_SCRIPT_STEPS`, 64, `at_ms` strictly
+increasing): the recording's **camera script**, kept in the camera file and
+shared by every viewer. Each step is `{ at_ms, target }`; `target` is
+`{ kind: "shot", shot }` (camera view through that shot; `shot` names one of
+`shots` exactly), `{ kind: "player", slot }` (that recorded player's first
+person) or `{ kind: "free" }` (the free camera). A viewer who follows the script
+(`directing`, their own switch, not saved) is switched to a step's target in the
+frame playback passes its `at_ms` (the previous position < `at_ms` <= the new
+one; a frame that passes several takes the last), the same hard cut as a `cut`
+key; after a seek, a step or a script edit they are put on the last step at or
+before the position, so a stretch replays the same every time. Before the first
+step the script leaves their view alone. Any view change of their own
+(`command.replay.pov`, camera `view` or `preview`, a `key_goto` that puts them
+in the free camera, the plugin's commands and keys) stops the script for them
+(`directing` becomes `false`); seeking, pausing and speed do not. With no
+recording or while `loading`, `script` is empty and `directing` false.
+
 `preview_path` (at most `MAX_REPLAY_CAMERA_PATH_POINTS`, 200, ordered by
 `at_ms`): `{ at_ms, x, y, z }`, where the camera is, for the minimap polyline.
 A `path` shot covers its keys; other kinds the stretch the in-game path
@@ -671,14 +690,15 @@ in the recording).
 
 The plugin publishes `replay.camera` to a viewer after `hello.accepted`, when
 they gain `replay`, when a recording is loaded or unloaded, when their
-selection or camera view changes, and to every viewer when the shots, the
-path display or a status flag change. Always full state.
+selection, camera view or `directing` changes, and to every viewer when the
+shots, the script, the path display or a status flag change. Always full state.
 
 #### Camera commands
 
-`command.replay.camera` with an `action`. Every action except `create` and
-`path_display` names `shot` (matched ignoring case) and selects it for the
-sender. `index` is 0-based into that shot's `keys` as of the latest
+`command.replay.camera` with an `action`. Every action except `create`,
+`path_display` and the `script_*` actions names `shot` (matched ignoring case)
+and selects it for the sender. `index` is 0-based into that shot's `keys` (for
+the `script_*` actions: into `script`, below 64) as of the latest
 `replay.camera` the client received.
 
 | `action` | Fields | Effect |
@@ -706,17 +726,29 @@ sender. `index` is 0-based into that shot's `keys` as of the latest
 | `orbit` | `shot`, `center` (a slot, or `"here"`: the sender's free-camera position), `radius?` (0.1-100), `period?` (0.1-600 in magnitude), `height?` (+/-50) | Orbit, phase 0 now, looking at the center; omitted numbers keep the shot's |
 | `aim` | `shot`, `aim`: `path`; `slot` with `slot`; `heading` with `pitch?` (+/-88; omitted keeps the shot's); `view` with `reverse`; `here` (the sender's free-camera eye); `object` (the pickup or projectile nearest the sender's crosshair within 30 m) | Set the aim |
 | `path_display` | `on` | Switch the in-game path display |
+| `script_add` | `target` | A script step at the current position (replaces a step at the same time) |
+| `script_set_now` | `index` | The step moves to the current position |
+| `script_set_time` | `index`, `at_ms` (an integer, clamped to the end) | The step moves to `at_ms`; rejected when another step is there |
+| `script_set_target` | `index`, `target` | |
+| `script_delete` | `index` | |
+| `script_clear` | | Delete every step |
+| `script_direct` | `on` | Follow the script (the sender is put on the current step at once) or stop |
+| `script_preview` | | Seek to 1 s before the first step, follow the script, play, pause after its end (a free step: 1 s after it; a `path` shot: 1 s after the later of the step and the shot's last key; else 10 s after the step) |
 
 The plugin's rules include: key actions only on a `path` shot; `key_add`,
 `key_set_here`, `orbit` `"here"` and `aim` `here` / `object` need the sender in
 the free camera (not first person, not camera view); `aim` `path` only on a
 `path` shot, `view` only on `follow` / `mount`, `heading` only with a player in the
-shot; `view` and `preview` refuse a shot that cannot be placed now. Each is
+shot; `view` and `preview` refuse a shot that cannot be placed now; a script
+`target` names an existing shot or a slot of the recording; `script_direct` on
+and `script_preview` refuse an empty script; a script holds at most 64 steps.
+Renaming a shot renames its steps; deleting it deletes them. Each is
 answered by one `command.result` (`reason`: plugin text, shown as is). A
-command that moves playback (`key_goto`, `key_step`, `preview`) publishes the
-new `replay.state` to every viewer first; one that changes the camera state
-then publishes `replay.camera` (to every viewer when the shots or the path
-display changed, else to the sender), and only then the result.
+command that moves playback (`key_goto`, `key_step`, `preview`,
+`script_preview`) publishes the new `replay.state` to every viewer first; one
+that changes the camera state then publishes `replay.camera` (to every viewer
+when the shots, the script or the path display changed, else to the sender),
+and only then the result.
 
 ### Replay HUD
 
