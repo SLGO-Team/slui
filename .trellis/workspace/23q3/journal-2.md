@@ -93,3 +93,25 @@ F6 只切回放栏显示（简洁/完整/隐藏），新增可设置的回放操
 ### Status
 
 [OK] **Completed**
+
+
+## Session 90: 回放精细定位：逐帧、放大时间轴与协议 step frames
+<!-- trellis-session: v=2 fp=d4ab795bfed4734f -->
+
+**Date**: 2026-12-04
+**Task**: 回放精细定位：逐帧、放大时间轴与协议 step frames
+**Branch**: `feat/replay-fine-seek`
+
+### Summary
+
+SLUI 精细定位（, . 逐帧、Shift+←→ 1 秒、滚轮、Shift 慢拖、±5 秒放大时间轴吸附关键帧、输入 mm:ss.fff、上/下关键帧）；协议 step 加 frames、seek position_ms 覆盖整毫秒；fake-replay 与 SLGO 插件同步实现（本地分支）；子任务与父任务 12-03-replay-control-ux 归档
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5457d1c` | feat(replay): fine seek — frame steps, zoomed timeline, typed time and camera key jumps |
+
+### Status
+
+[OK] **Completed**
