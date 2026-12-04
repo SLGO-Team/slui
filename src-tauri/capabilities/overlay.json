@@ -6,6 +6,7 @@
   "permissions": [
     "core:webview:allow-internal-toggle-devtools",
     "allow-set-overlay-interactive",
+    "allow-set-overlay-hit-regions",
     "allow-set-overlay-keyboard-focus",
     "allow-set-overlay-session-live",
     "allow-set-hotkeys",

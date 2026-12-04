@@ -1,9 +1,10 @@
 /**
  * `focused`: the game holds the foreground. `overGame`: the overlay is over the game, i.e. the game or the overlay
  * itself holds the foreground (the native overlay visibility rule, from the same sample), so a panel that takes the
- * foreground from the game stays drawn.
+ * foreground from the game stays drawn. `cursorFree`: the game holds the foreground and shows its cursor (Windows'
+ * cursor state, task 12-04-replay-direct-click).
  */
-export type GameForegroundState = Readonly<{ focused: boolean; overGame: boolean; revision: number }>;
+export type GameForegroundState = Readonly<{ focused: boolean; overGame: boolean; cursorFree: boolean; revision: number }>;
 type GameForegroundListener = (state: GameForegroundState) => void;
 
 /** The overlay itself holds the foreground: it is over the game and the game does not hold it. */
@@ -36,9 +37,10 @@ type GameForegroundBridge = {
 function isGameForegroundState(value: unknown): value is GameForegroundState {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const state = value as Record<string, unknown>;
-  return Object.keys(state).length === 3
+  return Object.keys(state).length === 4
     && typeof state.focused === "boolean"
     && typeof state.overGame === "boolean"
+    && typeof state.cursorFree === "boolean"
     && typeof state.revision === "number"
     && Number.isSafeInteger(state.revision)
     && state.revision >= 0;
@@ -50,13 +52,13 @@ export function createNativeGameForegroundSource(bridge: GameForegroundBridge): 
       let active = true;
       let revision = 0;
       let unlisten: (() => void) | undefined;
-      listener({ focused: false, overGame: false, revision });
+      listener({ focused: false, overGame: false, cursorFree: false, revision });
 
       const fail = (error: unknown) => {
         if (!active) return;
         active = false;
         unlisten?.();
-        listener({ focused: false, overGame: false, revision: revision + 1 });
+        listener({ focused: false, overGame: false, cursorFree: false, revision: revision + 1 });
         console.error("Unable to subscribe to game foreground state", error);
       };
       const receive = (state: unknown) => {
@@ -67,7 +69,7 @@ export function createNativeGameForegroundSource(bridge: GameForegroundBridge): 
         }
         if (state.revision <= revision) return;
         revision = state.revision;
-        listener({ focused: state.focused, overGame: state.overGame, revision });
+        listener({ focused: state.focused, overGame: state.overGame, cursorFree: state.cursorFree, revision });
       };
 
       // Register first, then query; a late snapshot cannot overwrite a newer event.
@@ -102,19 +104,28 @@ const nativeSource = createNativeGameForegroundSource({
 
 export function subscribeGameForeground(listener: GameForegroundListener): () => void {
   if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
-    listener({ focused: false, overGame: false, revision: 0 });
+    listener({ focused: false, overGame: false, cursorFree: false, revision: 0 });
     return () => {};
   }
   return nativeSource.subscribeGameForeground(listener);
 }
 
 // Explicit fixture input, independent of browser focus and native game detection; a preview has no overlay window, so
-// the overlay is over the game exactly while the game is focused.
+// the overlay is over the game exactly while the game is focused. The game's cursor is locked unless set free, and is
+// free only while the game is focused.
 export function createPreviewGameForegroundSource(initialFocused = false): GameForegroundSource & {
   setFocused(focused: boolean): void;
+  setCursorFree(free: boolean): void;
 } {
-  let state: GameForegroundState = { focused: initialFocused, overGame: initialFocused, revision: initialFocused ? 1 : 0 };
   const listeners = new Set<GameForegroundListener>();
+  let cursorShown = false;
+  let state: GameForegroundState = { focused: initialFocused, overGame: initialFocused, cursorFree: false, revision: initialFocused ? 1 : 0 };
+  const publish = (focused: boolean) => {
+    const cursorFree = focused && cursorShown;
+    if (state.focused === focused && state.cursorFree === cursorFree) return;
+    state = { focused, overGame: focused, cursorFree, revision: state.revision + 1 };
+    for (const listener of listeners) listener({ ...state });
+  };
   return {
     subscribeGameForeground(listener) {
       listeners.add(listener);
@@ -122,9 +133,11 @@ export function createPreviewGameForegroundSource(initialFocused = false): GameF
       return () => { listeners.delete(listener); };
     },
     setFocused(focused) {
-      if (state.focused === focused) return;
-      state = { focused, overGame: focused, revision: state.revision + 1 };
-      for (const listener of listeners) listener({ ...state });
+      publish(focused);
+    },
+    setCursorFree(free) {
+      cursorShown = free;
+      publish(state.focused);
     },
   };
 }

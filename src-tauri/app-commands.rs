@@ -4,6 +4,7 @@
 // src/command_acl_tests.rs, which keeps this list, the handler and the grants in step.
 const APP_COMMANDS: &[&str] = &[
     "set_overlay_interactive",
+    "set_overlay_hit_regions",
     "set_overlay_keyboard_focus",
     "log_overlay_event",
     "set_overlay_enabled",

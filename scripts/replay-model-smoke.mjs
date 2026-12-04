@@ -745,6 +745,12 @@ const enter = (event = stateEvent, at = T0) => replayReducer(replayReducer(live,
   assert.equal(hidden.logs[1], "replay bar hidden; replay control released: display hidden");
   // Leaving replay mode resets both.
   assert.deepEqual(run([control, { type: "reset" }]).state, INITIAL_REPLAY_BAR);
+  // A text field opened by direct click (12-04-replay-direct-click) takes control; it never releases it.
+  const take = { type: "take", reason: "text field" };
+  const typed = run([display, take]);
+  assert.deepEqual(typed.state, { display: "full", control: true });
+  assert.equal(typed.logs[1], "replay control taken: text field");
+  assert.deepEqual(run([take], typed.state), { state: typed.state, logs: [null] }, "already under control");
 }
 
 console.log("replay model smoke: mode, position, timeline, players, commands, seek pacer, command budget, optimistic playback, catalog, results, transitions, HUD clock, HUD reset, chat jump, highlights and bar control ok");

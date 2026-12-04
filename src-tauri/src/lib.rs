@@ -3,6 +3,7 @@ mod diag;
 mod backdrop;
 mod game_conditions;
 mod game_log;
+mod pointer_regions;
 mod relaunch;
 mod settings;
 mod sidecar_socket;
@@ -240,6 +241,9 @@ struct GameForegroundState {
     focused: bool,
     #[serde(rename = "overGame")]
     over_game: bool,
+    /// The game holds the foreground and shows its cursor (task 12-04-replay-direct-click).
+    #[serde(rename = "cursorFree")]
+    cursor_free: bool,
     revision: u64,
 }
 
@@ -442,22 +446,23 @@ fn parent_process_id(process_id: u32) -> Option<u32> {
 }
 
 #[cfg(windows)]
-fn publish_game_foreground(app: &tauri::AppHandle, focused: bool, over_game: bool) {
+fn publish_game_foreground(app: &tauri::AppHandle, focused: bool, over_game: bool, cursor_free: bool) {
     let state = app.state::<Mutex<GameForegroundState>>();
     let Ok(mut state) = state.lock() else {
         diag!("SLGO: game foreground state unavailable");
         return;
     };
-    if state.focused == focused && state.over_game == over_game {
+    if state.focused == focused && state.over_game == over_game && state.cursor_free == cursor_free {
         return;
     }
     state.focused = focused;
     state.over_game = over_game;
+    state.cursor_free = cursor_free;
     state.revision += 1;
     let snapshot = *state;
     drop(state);
     diag!(
-        "SLGO: game foreground {focused}, overlay over game {over_game} (revision {})",
+        "SLGO: game foreground {focused}, overlay over game {over_game}, game cursor free {cursor_free} (revision {})",
         snapshot.revision
     );
     if let Err(error) = app.emit_to(OVERLAY_WINDOW, "slgo-game-foreground", snapshot) {
@@ -539,7 +544,10 @@ fn apply_overlay_input_mode(window: &tauri::WebviewWindow, interactive: bool) {
         let next_style = if interactive {
             (style & !passive_bits) | WS_EX_LAYERED as isize
         } else {
-            style | passive_bits | WS_EX_LAYERED as isize | WS_EX_TOOLWINDOW as isize
+            let passive = style | passive_bits | WS_EX_LAYERED as isize | WS_EX_TOOLWINDOW as isize;
+            // The cursor over a replay UI box with the game's cursor free: that UI takes the mouse, never the
+            // foreground (pointer_regions).
+            if pointer_regions::over() { passive & !(WS_EX_TRANSPARENT as isize) } else { passive }
         };
         SetWindowLongPtrW(hwnd.0 as _, GWL_EXSTYLE, next_style);
         SetLayeredWindowAttributes(hwnd.0 as _, 0, 255, LWA_ALPHA);
@@ -561,6 +569,70 @@ fn apply_overlay_input_mode(window: &tauri::WebviewWindow, interactive: bool) {
     // WS_EX_TRANSPARENT above already makes the window click-through. Do not also call
     // set_ignore_cursor_events: tao never saw the SWP_SHOWWINDOW show, so its style
     // refresh would hide the overlay and overwrite these extended styles.
+}
+
+// Main thread only (serialized with apply_overlay_input_mode). The passive overlay takes the mouse over the replay
+// UI's boxes or passes it to the game, as pointer_regions decided last; interactive mode keeps its own style.
+#[cfg(windows)]
+fn apply_overlay_pointer(app: &AppHandle) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TRANSPARENT,
+    };
+
+    if overlay_snapshot(app).interactive {
+        return;
+    }
+    let Some(Ok(hwnd)) = app.get_webview_window(OVERLAY_WINDOW).map(|overlay| overlay.hwnd()) else {
+        return;
+    };
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd.0 as _, GWL_EXSTYLE);
+        let next = if pointer_regions::over() {
+            style & !(WS_EX_TRANSPARENT as isize)
+        } else {
+            style | WS_EX_TRANSPARENT as isize
+        };
+        if next != style {
+            SetWindowLongPtrW(hwnd.0 as _, GWL_EXSTYLE, next);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn schedule_overlay_pointer(app: &AppHandle) {
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || apply_overlay_pointer(&handle)) {
+        diag!("SLGO: failed to schedule overlay pointer switch: {error}");
+    }
+}
+
+/// Re-decides the pointer from the cursor's current position after the boxes, the game's cursor or the input mode
+/// changed (the hook decides on mouse events).
+#[cfg(windows)]
+fn reevaluate_overlay_pointer(app: &AppHandle) {
+    if pointer_regions::evaluate(pointer_regions::cursor_client_point(), pointer_regions::Button::None).is_some() {
+        schedule_overlay_pointer(app);
+    }
+}
+
+/// The boxes of the replay UI that take the mouse while the game shows its cursor (overlay CSS px; empty: none).
+#[tauri::command]
+fn set_overlay_hit_regions(app: AppHandle, regions: Vec<pointer_regions::HitRect>) {
+    let scale = app
+        .get_webview_window(OVERLAY_WINDOW)
+        .and_then(|overlay| overlay.scale_factor().ok())
+        .unwrap_or(1.0);
+    let pixels = pointer_regions::to_pixels(&regions, scale);
+    let count = pixels.len();
+    let had = pointer_regions::has_regions();
+    if !pointer_regions::set_regions(pixels) {
+        return;
+    }
+    if had != (count > 0) {
+        diag!("SLGO: replay direct click {}", if count > 0 { "on" } else { "off" });
+    }
+    #[cfg(windows)]
+    reevaluate_overlay_pointer(&app);
 }
 
 // Counterpart to the native show above. tao's hide() is a no-op here because its
@@ -607,6 +679,7 @@ fn apply_overlay_enabled(app: &AppHandle, enabled: bool) -> Result<OverlaySnapsh
         *state = snapshot;
     }
     OVERLAY_ENABLED.store(enabled, Ordering::SeqCst);
+    pointer_regions::set_interactive(false);
     // Always return to passive click-through first. On Windows this also shows
     // the window without activating it when the game holds the foreground; enabling
     // from the home window leaves it hidden until the game comes to the front.
@@ -661,9 +734,17 @@ fn set_overlay_interactive(app: AppHandle, interactive: bool) -> Result<(), Stri
         state.interactive = interactive;
         *state
     };
+    pointer_regions::set_interactive(interactive);
     #[cfg(windows)]
-    if let Some(overlay) = app.get_webview_window(OVERLAY_WINDOW) {
-        apply_overlay_input_mode(&overlay, interactive);
+    {
+        // Interactive mode ends any pointer over a box; back to passive, the cursor's position decides again.
+        let _ = pointer_regions::evaluate(None, pointer_regions::Button::None);
+        if let Some(overlay) = app.get_webview_window(OVERLAY_WINDOW) {
+            apply_overlay_input_mode(&overlay, interactive);
+        }
+        if !interactive {
+            reevaluate_overlay_pointer(&app);
+        }
     }
     publish_overlay_state(&app, snapshot);
     Ok(())
@@ -1034,6 +1115,7 @@ fn start_foreground_tracking(app: tauri::AppHandle) {
     let mut game_elevated = false;
     let mut game_exits = GAME_EXITS.load(Ordering::SeqCst);
     let slui_elevated = SLUI_ELEVATED.load(Ordering::SeqCst);
+    let mut last_cursor: Option<pointer_regions::CursorSample> = None;
     thread::spawn(move || loop {
         let foreground = unsafe { GetForegroundWindow() };
         let game_foreground = is_game_foreground(foreground);
@@ -1076,9 +1158,28 @@ fn start_foreground_tracking(app: tauri::AppHandle) {
         } else {
             game_foreground || overlay_hwnd == Some(foreground)
         };
+        // The game's cursor, read only while the game holds the foreground (task 12-04-replay-direct-click). Every
+        // change is logged with its raw parts, so a live session shows what the game does in each view.
+        let cursor = if game_foreground { pointer_regions::CursorSample::read() } else { None };
+        if game_foreground && cursor != last_cursor {
+            if let Some(sample) = cursor {
+                let (left, top, right, bottom) = sample.clip;
+                diag!(
+                    "SLGO: game cursor showing {}, handle {}, clip {left},{top}-{right},{bottom}",
+                    sample.showing,
+                    sample.handle
+                );
+            }
+        }
+        last_cursor = cursor;
+        let cursor_free = cursor.is_some_and(|sample| sample.visible());
+        if pointer_regions::set_cursor_free(cursor_free) {
+            reevaluate_overlay_pointer(&app);
+        }
+
         // The page reads the same sample: a panel that takes the foreground from the game
         // must not see a moment in which neither holds it.
-        publish_game_foreground(&app, game_foreground, over_game);
+        publish_game_foreground(&app, game_foreground, over_game, cursor_free);
 
         // Align before showing, so the overlay never appears at a stale rect.
         if game_foreground && OVERLAY_ENABLED.load(Ordering::SeqCst) {
@@ -1292,6 +1393,8 @@ enum HookEvent {
     ScoreboardUp,
     /// A right-click swallowed for the scoreboard's cursor mode.
     ScoreboardCursor,
+    /// The overlay takes the mouse over a replay UI box, or gives it back (pointer_regions).
+    Pointer,
 }
 
 #[cfg(windows)]
@@ -1352,8 +1455,9 @@ fn start_keyboard_hook(app: tauri::AppHandle) {
             WindowsAndMessaging::{
                 CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW,
                 SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT,
-                WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
-                WM_SYSKEYDOWN, WM_SYSKEYUP,
+                WH_KEYBOARD_LL, WH_MOUSE_LL, MSLLHOOKSTRUCT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
             },
         },
     };
@@ -1405,6 +1509,23 @@ fn start_keyboard_hook(app: tauri::AppHandle) {
     unsafe extern "system" fn mouse_proc(code: i32, wparam: usize, lparam: isize) -> isize {
         if code == HC_ACTION as i32 {
             HOOK_MOUSE_EVENTS.fetch_add(1, Ordering::Relaxed);
+            // Direct click on the replay UI: only compares the point with the boxes and hands a switch off.
+            if lparam != 0 {
+                let message = wparam as u32;
+                let button = match message {
+                    WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => pointer_regions::Button::Down,
+                    WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP => pointer_regions::Button::Up,
+                    _ => pointer_regions::Button::None,
+                };
+                if message == WM_MOUSEMOVE || button != pointer_regions::Button::None {
+                    let info = &*(lparam as *const MSLLHOOKSTRUCT);
+                    // Unarmed, the point is moot: the decision only drops a pointer still taken.
+                    let client = if pointer_regions::armed() { pointer_regions::client_point(info.pt.x, info.pt.y) } else { None };
+                    if pointer_regions::evaluate(client, button).is_some() {
+                        send_hook_event(HookEvent::Pointer);
+                    }
+                }
+            }
             if wparam == WM_RBUTTONDOWN as usize && scoreboard_captures_right_click() {
                 let game = GAME_FOREGROUND_WINDOW.load(Ordering::Relaxed);
                 if game != 0 && GetForegroundWindow() as isize == game {
@@ -1480,6 +1601,7 @@ fn start_keyboard_hook(app: tauri::AppHandle) {
                         emit_scoreboard_key(&app, false);
                     }
                 }
+                HookEvent::Pointer => schedule_overlay_pointer(&app),
                 HookEvent::ScoreboardCursor => {
                     diag!("SLGO: scoreboard right-click captured");
                     if let Err(error) = app.emit_to(OVERLAY_WINDOW, "slgo-scoreboard-cursor", ()) {
@@ -1582,6 +1704,10 @@ pub fn run() {
             // The overlay starts disabled on every launch and never takes input on its own.
             if let Some(overlay) = app.get_webview_window(OVERLAY_WINDOW) {
                 #[cfg(windows)]
+                if let Ok(hwnd) = overlay.hwnd() {
+                    pointer_regions::set_overlay_hwnd(hwnd.0 as isize);
+                }
+                #[cfg(windows)]
                 apply_overlay_input_mode(&overlay, false);
                 let _ = overlay.hide();
             }
@@ -1604,6 +1730,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_overlay_interactive,
+            set_overlay_hit_regions,
             set_overlay_keyboard_focus,
             log_overlay_event,
             set_overlay_enabled,

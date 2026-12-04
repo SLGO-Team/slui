@@ -441,6 +441,16 @@ instead of a match; the same session, sidecar and HUD features serve it.
   taking control opens the recordings panel, which queries page 1 on its first open. Only a letter key pressed in a
   text field counts as typing (`isTypableHotkey`): an F-key there still acts, in the page's own key path as in the
   Rust hook, so F7 gives control back from a half-typed rename (which is dropped, not committed).
+- Direct click (task `12-04-replay-direct-click`): while the game holds the foreground and shows its cursor
+  (`cursorFree` in `slgo-game-foreground`), the full bar and the camera panel take the mouse without control
+  (`replayPointer` in `App`; their `interactive` prop is control or direct click, the bar's `keyboard` prop control
+  only). The page sends the boxes of its `data-hit-region` elements (`.replay-contents`, the bar's popups, the zoomed
+  timeline, the camera panel and its menus) with `set_overlay_hit_regions` (`useOverlayHitRegions`, every 100 ms, only
+  when changed; an empty list when it ends), and the passive window takes the mouse only over them, never the
+  foreground or the keyboard: the bar's keys stay off and the idle hint reads 「按 F7 用键盘操作回放」. Opening a text field
+  with the mouse (typed time, rename, typed number) takes control first (`replayBarStep` input `take`), so it can be
+  typed in; Escape / F7 give it back as usual. A new `data-hit-region` element is needed for any new replay UI box
+  that should take the mouse this way.
 - Fine positioning (task `12-03-replay-fine-seek`; keys, wheel and ruler only under control). Every bar seek goes
   through the seek pacer (`createSeekPacer`, `commands.ts`): at most one per 500 ms window and inside the command
   budget; its queue is first in, first out, a new seek merging into the last entry when it can (an absolute target
@@ -663,9 +673,9 @@ by window label (`?window=home` in a browser preview).
   live, the home switch says 「连接服务器后显示」 under its button. It aligns its rect only to the
   game window. Show/hide runs on the main thread (`sync_overlay_visibility`),
   serialized with the enable / interactive commands and the tray.
-- `slgo-game-foreground` / `get_game_foreground` carry `{ focused, overGame, revision }` from one foreground
-  sample: `focused` = the game holds the foreground, `overGame` = the visibility rule above (game or overlay; a null
-  foreground keeps it). A panel whose own input takes the foreground must gate on `overGame`, never on `focused`:
+- `slgo-game-foreground` / `get_game_foreground` carry `{ focused, overGame, cursorFree, revision }` from one
+  foreground sample: `focused` = the game holds the foreground, `overGame` = the visibility rule above (game or overlay;
+  a null foreground keeps it), `cursorFree` = the game holds it and shows its cursor (direct click). A panel whose own input takes the foreground must gate on `overGame`, never on `focused`:
   taking the foreground drops `focused`, and a panel that then hides and hands the foreground back loops (the
   team menu did: black flicker from its opening fade, 2026-10-25). Do not rebuild `overGame` in the page from
   `document.hasFocus()`; the webview focus event and the native event race.
@@ -844,6 +854,15 @@ by window label (`?window=home` in a browser preview).
   the window when it refreshes styles.
   Visibility is changed only by the enable path; positioning code must not
   pass `SWP_SHOWWINDOW`.
+- The passive overlay has a third state for direct click (`pointer_regions.rs`): `WS_EX_TRANSPARENT` cleared while
+  `WS_EX_NOACTIVATE` stays, so a click reaches the page and the game keeps the foreground. The `WH_MOUSE_LL` hook
+  decides it on each move and button event (cursor in a registered box, or a button pressed there and not yet
+  released; only while the game's cursor is free, boxes are registered and the overlay is not interactive) and hands
+  the switch to the main thread (`apply_overlay_pointer`), where `apply_overlay_input_mode` also runs and keeps it in
+  its passive style. The game's cursor is Windows' own record, read by the foreground thread while the game holds the
+  foreground: `GetCursorInfo` `CURSOR_SHOWING` with a non-null cursor (each change is logged with the clip rect).
+  Over a box the cursor is the overlay's; a game that locks its cursor re-centres it out of the box, so the next
+  sample sees the game's again.
 - The overlay window config sets `"shadow": false`. Tauri's default undecorated
   shadow keeps the resize frame out of the client area (measured 8px left,
   right and bottom, 1px top), so the webview misses the edges of a borderless
@@ -954,6 +973,7 @@ by window label (`?window=home` in a browser preview).
 | --- | --- | --- |
 | `set_overlay_enabled(enabled)` / `get_overlay_state()` | home | `{ enabled, interactive }` |
 | `set_overlay_interactive(interactive)` | overlay | error while disabled; called only from derived UI state |
+| `set_overlay_hit_regions(regions)` | overlay | `{x, y, w, h}[]` overlay CSS px; the passive overlay takes the mouse over them while the game's cursor is free (empty: never) |
 | `set_overlay_keyboard_focus(focused)` | overlay | `true` errors unless interactive or when Windows refuses the foreground |
 | `set_hotkeys(shop, scoreboard, chatGlobal, chatTeam, replay)` | overlay | virtual-key codes; error for keys outside the bindable sets or any key used twice |
 | `set_overlay_session_live(live)` | overlay | `live` = session status `live`; an enabled overlay is shown only while true |

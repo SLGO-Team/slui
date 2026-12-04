@@ -43,10 +43,15 @@ export type ReplayBarMode = "minimal" | "full";
 export type ReplayControllerProps = {
   mode: ReplayBarMode;
   /**
-   * The bar holds the mouse and keyboard (the replay control key, task 12-03-replay-input-control). Without it the full
-   * bar still shows everything but takes no input: its popups, tooltip, drag and keys are dropped.
+   * The bar takes the mouse: under the replay control key (task 12-03-replay-input-control), or while the game shows
+   * its cursor (task 12-04-replay-direct-click). Without it the full bar still shows everything but takes no input:
+   * its popups, tooltip, drag and keys are dropped.
    */
   interactive: boolean;
+  /** The bar holds the keyboard too (the replay control key only): its keys work. */
+  keyboard: boolean;
+  /** A text field opened with the mouse alone: take control (the control key's take) so it can be typed in. */
+  onNeedKeyboard?(): void;
   replay: ReplayFeatureState;
   hud: RoundHudViewModel;
   catalogOpen: boolean;
@@ -101,13 +106,21 @@ function canvasBox(element: Element, canvas: HTMLElement | null, scale: number) 
   return { left: (box.left - origin.left) / scale, top: (box.top - origin.top) / scale, width: box.width / scale, height: box.height / scale };
 }
 
-export const ReplayController = memo(function ReplayController({ mode, interactive, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onRelease, idleHint = null, cameraMarks = null, cameraKeys = null, onGotoCameraKey, fineOpen = false, onToggleFine,
+export const ReplayController = memo(function ReplayController({ mode, interactive, keyboard, onNeedKeyboard, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onRelease, idleHint = null, cameraMarks = null, cameraKeys = null, onGotoCameraKey, fineOpen = false, onToggleFine,
   scriptMarks = null, scriptSteps = null, scriptPage = false, onGotoScriptStep, directing = false }: ReplayControllerProps) {
   const scale = useOverlayScale();
   const visible = useOverlayVisible();
   const full = mode === "full";
-  // The full bar's controls take input only under control; the display itself follows `full`.
+  // The full bar's controls take the mouse only with `interactive`, its keys only with `keyboard`; the display itself
+  // follows `full`.
   const operable = full && interactive;
+  const keysOn = full && keyboard;
+  /** Opens a time field; without the keyboard it takes control first. */
+  const openTimeField = (where: "bar" | "fine") => {
+    setTooltip(null);
+    setEditing(where);
+    if (!keyboard) onNeedKeyboard?.();
+  };
   const canvasRef = useRef<HTMLDivElement>(null);
   const contents = useBackdropRef();
   const current = replay.current?.state ?? null;
@@ -453,11 +466,11 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
     if (handled) event.preventDefault();
   };
   useEffect(() => {
-    if (!operable) return undefined;
+    if (!keysOn) return undefined;
     const onKey = (event: KeyboardEvent) => keysRef.current(event);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [operable]);
+  }, [keysOn]);
 
   // --- Status line (SLGO's own: CS2 has no load states) ------------------------------------------------------------
   const status = replay.notice?.text
@@ -480,13 +493,13 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
         <div className="replay-root">
           {status ? <div className="replay-status" role="status">{status}</div> : null}
           {operable && popup.kind === "players" ? (
-            <div className="replay-popup replay-player-list" style={{ left: popup.left, width: popup.width }}>
+            <div className="replay-popup replay-player-list" data-hit-region style={{ left: popup.left, width: popup.width }}>
               {order.map((row) => <PlayerEntry key={row.slot} row={row} role={roleOf.get(row.slot) ?? null}
                 onSelect={() => { spectate(row.slot); setPopup({ kind: null, left: 0 }); }} />)}
             </div>
           ) : null}
           {operable && popup.kind === "round" ? (
-            <div className="replay-popup replay-round-menu" style={{ left: popup.left }}>
+            <div className="replay-popup replay-round-menu" data-hit-region style={{ left: popup.left }}>
               {highlightsOn ? (
                 <button type="button" className="replay-popup__entry" onClick={() => { stepHighlight(0); setPopup({ kind: null, left: 0 }); }}>{REPLAY_TEXT.highlightStart}</button>
               ) : <button type="button" className="replay-popup__entry" onClick={() => { restartRound(); setPopup({ kind: null, left: 0 }); }}>{REPLAY_TEXT.roundStart}</button>}
@@ -501,7 +514,7 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
               start={<>
                 {editing === "fine" ? timeField("fine") : (
                   <button ref={fineTimeRef} type="button" className="replay-fine__time" aria-label="输入时刻" {...tip(REPLAY_TEXT.tooltip.typeTime)}
-                    onClick={() => { setTooltip(null); setEditing("fine"); }} />
+                    onClick={() => openTimeField("fine")} />
                 )}
                 <button type="button" className="replay-interactive" disabled={keysDisabled} aria-label={prevTip}
                   {...tip(prevTip)} onClick={() => stepKey("prev")}>
@@ -523,7 +536,7 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
                 </button>
               </>} />
           ) : null}
-          <div ref={contents} className="replay-contents">
+          <div ref={contents} className="replay-contents" data-hit-region>
             <div ref={sliderRef} className="replay-slider-row" data-dragging={dragging || undefined}
               onPointerDown={onSliderDown} onPointerMove={onSliderMove}
               onPointerUp={() => finishDrag(true)} onPointerCancel={() => finishDrag(false)}>
@@ -584,7 +597,7 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
                   <span>{REPLAY_TEXT.timeLabel}</span>
                   {editing === "bar" ? timeField("bar") : (
                     <span ref={timeRef} className="replay-time__value" data-editable={operable && !noDemo ? true : undefined}
-                      onClick={() => { if (operable && !noDemo) { setTooltip(null); setEditing("bar"); } }} {...tip(REPLAY_TEXT.tooltip.typeTime)} />
+                      onClick={() => { if (operable && !noDemo) openTimeField("bar"); }} {...tip(REPLAY_TEXT.tooltip.typeTime)} />
                   )}
                 </div>
                 <div className="replay-group replay-time-controls">
