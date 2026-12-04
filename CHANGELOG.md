@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.14.0](https://github.com/SLGO-Team/slui/compare/v0.13.1...v0.14.0) (2026-12-04)
+
+
+### Features
+
+* **protocol:** replay camera state and commands ([#135](https://github.com/SLGO-Team/slui/issues/135)) ([36997e8](https://github.com/SLGO-Team/slui/commit/36997e809c0c29ba46f860070fbb22951c3efed3))
+* **replay:** camera panel, timeline key marks and minimap camera path ([#137](https://github.com/SLGO-Team/slui/issues/137)) ([a780585](https://github.com/SLGO-Team/slui/commit/a780585c9e619dd4fe2a5c6f879a22fb285056cf))
+* **replay:** camera script in the replay camera panel ([#140](https://github.com/SLGO-Team/slui/issues/140)) ([9a04aea](https://github.com/SLGO-Team/slui/commit/9a04aeaba55621eaa72987fd7ecd0b1e1ab8fdc7))
+* **replay:** click the replay UI directly while the game shows its cursor ([#141](https://github.com/SLGO-Team/slui/issues/141)) ([04006ad](https://github.com/SLGO-Team/slui/commit/04006ad6d52466de5ede7c31bc7045398d0164a1))
+* **replay:** fine seek with frame steps, zoomed timeline and typed time ([#139](https://github.com/SLGO-Team/slui/issues/139)) ([7568c83](https://github.com/SLGO-Team/slui/commit/7568c83cd5f1a3845365e979cb8a66f54ba32dc7))
+* **replay:** separate the demo bar's display and control keys ([#138](https://github.com/SLGO-Team/slui/issues/138)) ([fc0244a](https://github.com/SLGO-Team/slui/commit/fc0244ae4e24f18666adff7d26c3a2a78db6ff84))
+
 ## [0.13.1](https://github.com/SLGO-Team/slui/compare/v0.13.0...v0.13.1) (2026-11-25)
 
 
