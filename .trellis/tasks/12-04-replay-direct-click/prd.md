@@ -33,15 +33,15 @@ Today the overlay window is click-through as a whole (`WS_EX_TRANSPARENT | WS_EX
 
 ## Acceptance Criteria
 
-- [ ] In game, spectating on a replay server with the cursor visible: clicking play / pause, a round mark, the player
+- [x] In game, spectating on a replay server with the cursor visible: clicking play / pause, a round mark, the player
       popup and a camera panel button works without F7; the game keeps the foreground (no minimize, keyboard still
       moves the game).
-- [ ] Clicking outside the replay UI still reaches the game.
-- [ ] With the cursor locked (first person / free fly), the bar is click-through as today.
-- [ ] Clicking the typed-time field takes control and focuses the field; Esc gives control back.
-- [ ] Dragging the timeline out of the bar keeps seeking until release.
-- [ ] Cursor-signal log lines appear for each state change in the live session.
-- [ ] `npm test`, clippy `-D warnings` and workspace tests pass.
+- [x] Clicking outside the replay UI still reaches the game.
+- [x] With the cursor locked (first person / free fly), the bar is click-through as today.
+- [x] Clicking the typed-time field takes control and focuses the field; Esc gives control back.
+- [x] Dragging the timeline out of the bar keeps seeking until release.
+- [x] Cursor-signal log lines appear for each state change in the live session.
+- [x] `npm test`, clippy `-D warnings` and workspace tests pass.
 
 ## Out of scope
 

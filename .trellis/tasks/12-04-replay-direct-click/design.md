@@ -62,3 +62,10 @@ without activating it (Chromium may `SetFocus` on mousedown). If it activates, t
 No protocol change. Pointer mode is only entered with a free cursor on replay servers; reverting the commit restores the
 F7-only behaviour. Spec `system-boundaries.md` gets the third input mode (passive / pointer regions / interactive) and
 the new command row.
+
+## 6. Live result (2026-12-04)
+
+In-game test on a replay server passed (clicks, popup, drag, typed time, camera panel; the game kept the foreground).
+The log confirmed the signal: spectating with a cursor reads `showing true, handle true`, clip = the whole screen;
+first person / free fly reads `showing false, handle false`, clip = one point at the screen centre. The rule
+`showing && handle` stays; the clip stays diagnostics only.
