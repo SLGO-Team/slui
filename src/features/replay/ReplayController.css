@@ -387,6 +387,39 @@
   transform: rotate(180deg);
 }
 
+/* SLGO (task 12-03-replay-fine-seek): the zoomed timeline toggle, frame and key steps. */
+/* Off #a0a0a0, white while the zoomed timeline shows (like the highlights button). */
+.replay-icon--zoom {
+  width: 22px;
+  height: 22px;
+  mask-image: url("/assets/replay/zoom.svg");
+  background-color: #a0a0a0;
+}
+
+.replay-fine-toggle[data-active] .replay-icon--zoom {
+  background-color: #fff;
+}
+
+.replay-icon--frame-step,
+.replay-icon--key-step {
+  width: 20px;
+  height: 20px;
+  background-color: #fff;
+}
+
+.replay-icon--frame-step {
+  mask-image: url("/assets/replay/frame-step.svg");
+}
+
+.replay-icon--key-step {
+  mask-image: url("/assets/replay/key-step.svg");
+}
+
+.replay-icon--frame-step[data-mirrored],
+.replay-icon--key-step[data-mirrored] {
+  transform: rotate(180deg);
+}
+
 .replay-interactive--icon {
   width: 36px;
 }

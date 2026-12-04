@@ -36,7 +36,7 @@
   font-weight: 400;
 }
 
-/* 400 wide, 16 from the right edge, 12 above the full bar (96). */
+/* 400 wide, 16 from the right edge, 12 above the full bar (96), or above the zoomed timeline (44) when it is open. */
 .replay-campanel {
   position: absolute;
   right: 16px;
@@ -48,6 +48,10 @@
   background-color: rgba(0, 0, 0, 0.5);
   box-shadow: 0 0 2px 0 #000;
   pointer-events: auto;
+}
+
+.replay-campanel[data-raised] {
+  bottom: 152px;
 }
 
 /* Control with the game (the replay control key): the panel stays on screen and takes no pointer, like the

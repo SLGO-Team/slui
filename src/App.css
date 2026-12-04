@@ -24,6 +24,11 @@ html:not([data-world-blur="on"]) .slui-backdrop-standin {
   --replay-lift: 86px;
 }
 
+/* The zoomed timeline (task 12-03-replay-fine-seek) adds its 44 px over the full bar. */
+#SlgoOverlayRoot[data-replay-bar="full"][data-replay-fine] {
+  --replay-lift: 130px;
+}
+
 #SlgoOverlayRoot[data-replay-bar] .bhud-canvas {
   translate: 0 calc(-1 * var(--replay-lift) * var(--bhud-scale));
 }

@@ -680,6 +680,8 @@ export const knownInstanceEndReason = (reason: string): InstanceEndReason | null
 /** Playback speed limits of the replay server's clock. */
 export const REPLAY_MIN_SPEED = 0.25;
 export const REPLAY_MAX_SPEED = 4;
+/** `command.replay.control` `step` `frames`: at most this many recorded ticks either way (10 s at 60 Hz). */
+export const REPLAY_MAX_STEP_FRAMES = 600;
 /** Identity-table slots of one recording (0-254; 255 is the format's "none"). */
 export const REPLAY_MAX_SLOT = 254;
 export const MAX_REPLAY_PLAYERS = 64;
@@ -992,9 +994,17 @@ export type ReplayCatalogCommand = { kind: "command.replay.catalog"; command_id:
 export type ReplayLoadCommand = { kind: "command.replay.load"; command_id: string; match_id: string };
 export type ReplayUnloadCommand = { kind: "command.replay.unload"; command_id: string };
 export type ReplayControlAction =
-  | { action: "play" | "pause" | "toggle" | "step" }
+  | { action: "play" | "pause" | "toggle" }
+  /**
+   * Pause, then move `frames` recorded ticks from the frame shown (negative = back; absent = 1 forward), clamped to the
+   * first frame and the end. Non-zero, at most `REPLAY_MAX_STEP_FRAMES` either way.
+   */
+  | { action: "step"; frames?: number }
   | { action: "speed"; speed: number }
-  /** Exactly one of `position_ms` (absolute, clamped to the end) or `delta_ms` (relative to the server's position). */
+  /**
+   * Exactly one of `position_ms` (absolute, clamped to the end; the frame shown during that millisecond, so a position
+   * read from `replay.state` lands on the same frame) or `delta_ms` (relative to the server's position).
+   */
   | { action: "seek"; position_ms: number }
   | { action: "seek"; delta_ms: number }
   | { action: "round"; round: number | "next" | "prev" };
@@ -2260,7 +2270,9 @@ export function parseReplayCamera(payload: unknown): ParseResult<ReplayCamera> {
   return { ok: true, value: payload as unknown as ReplayCamera };
 }
 
-const REPLAY_SIMPLE_ACTIONS: readonly unknown[] = ["play", "pause", "toggle", "step"];
+const REPLAY_SIMPLE_ACTIONS: readonly unknown[] = ["play", "pause", "toggle"];
+const isReplayStepFrames = (value: unknown) =>
+  Number.isSafeInteger(value) && value !== 0 && Math.abs(Number(value)) <= REPLAY_MAX_STEP_FRAMES;
 
 function parseReplayCommand(command: Record<string, unknown>): ParseResult<ReplayCommand> {
   const fields = (...keys: string[]) => hasOnlyKeys(command, new Set(["kind", "command_id", ...keys]));
@@ -2273,6 +2285,7 @@ function parseReplayCommand(command: Record<string, unknown>): ParseResult<Repla
     case "command.replay.control": {
       const { action } = command;
       if (REPLAY_SIMPLE_ACTIONS.includes(action)) return valid(fields("action"), "control");
+      if (action === "step") return valid(fields("action") || (fields("action", "frames") && isReplayStepFrames(command.frames)), "control");
       if (action === "speed") return valid(fields("action", "speed") && isReplaySpeed(command.speed), "control");
       if (action === "seek") {
         const absolute = fields("action", "position_ms") && isReplayMs(command.position_ms);

@@ -406,7 +406,8 @@ instead of a match; the same session, sidecar and HUD features serve it.
 - Seek pacing (`createSeekPacer`, `REPLAY_SEEK_WINDOW_MS` 500): ±10 s buttons and held arrow keys merge into one
   `seek delta_ms` per window (at most 2 per second, the sidecar's sustained rate; a sum of 0 sends nothing), and a
   seek also waits for a budget token, merging meanwhile, so none is ever dropped; a timeline drag sends one absolute
-  `seek` on release and nothing on Escape or pointer cancel.
+  `seek` on release and nothing on Escape or pointer cancel. Frame steps and the queue order: "Fine positioning"
+  below.
 - Optimistic playback (`pendingPlayback`, `replayPlaybackOf`): `play / pause / toggle / speed / step` change what the
   bar shows at once (CS2 `SetPlaybackSpeedStop`), advancing the playhead from the send at the new speed. It ends when
   every one of its commands was accepted and a `replay.state` shows it (in either order), and at once on a refusal,
@@ -440,6 +441,18 @@ instead of a match; the same session, sidecar and HUD features serve it.
   taking control opens the recordings panel, which queries page 1 on its first open. Only a letter key pressed in a
   text field counts as typing (`isTypableHotkey`): an F-key there still acts, in the page's own key path as in the
   Rust hook, so F7 gives control back from a half-typed rename (which is dropped, not committed).
+- Fine positioning (task `12-03-replay-fine-seek`; keys, wheel and ruler only under control). Every bar seek goes
+  through the seek pacer (`createSeekPacer`, `commands.ts`): at most one per 500 ms window and inside the command
+  budget; its queue is first in, first out, a new seek merging into the last entry when it can (an absolute target
+  clears the queue, a relative step adds to a relative or absolute entry, frames add to frames) and queuing behind it
+  otherwise, so a frame step after a 1 s step stays frame-exact. Frames leave as `step` (`frames` omitted for one
+  forward, so older servers keep working; more than 600 as several steps). The bar draws where a held seek will land
+  at once (`previewRef`), then the playback's `pendingSeekMs`, so nothing snaps back; a frame is estimated at
+  `1000 / 60` ms until `replay.state` reports the tick. Frames are never sent as `delta_ms`: recorded ticks are real
+  microseconds with jitter, so only the plugin can count them (v0 README `command.replay.control`). A typed time is
+  sent as `position_ms`, which the plugin resolves to the frame shown during that millisecond, so typing the shown
+  time returns to the same frame. The previous / next key buttons pick the key like the plugin's `key_step` and then
+  do what a click on the panel's key row does (`gotoCameraKey`: select it, `key_goto`).
 
 ### 3.0 Real backend adapters
 

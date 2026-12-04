@@ -193,6 +193,15 @@ export function cameraTimelineMarks(shot: ReplayCameraShot | null, durationMs: n
   };
 }
 
+/**
+ * The selected path shot's keys in time for the bar's zoomed timeline and previous / next key buttons (task
+ * 12-03-replay-fine-seek); null where `cameraTimelineMarks` draws nothing (no shot, not a path, no keys).
+ */
+export function cameraFineKeys(shot: ReplayCameraShot | null, selectedKey: number | null): { atMs: number; color: string; selected: boolean }[] | null {
+  if (shot === null || shot.position.kind !== "path" || shot.keys.length === 0) return null;
+  return shot.keys.map((key, index) => ({ atMs: key.at_ms, color: cameraKeyColor(key), selected: index === selectedKey }));
+}
+
 /** The selected shot on the minimap, in world coordinates: the plugin's preview polyline and, for a path shot, its keys. */
 export type CameraRadarPath = {
   points: { x: number; z: number }[];

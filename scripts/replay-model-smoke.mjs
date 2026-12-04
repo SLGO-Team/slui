@@ -55,6 +55,16 @@ import {
   timelineGeometry,
 } from "../src/features/replay/model.ts";
 import { formatCatalogPage, formatReplaySpeed, formatReplayTime } from "../src/features/replay/presentation.ts";
+import {
+  adjacentCameraKey,
+  createWheelNotches,
+  fineRulerTicks,
+  formatDemoTimePrecise,
+  formatRulerSecond,
+  parseSeekTime,
+  quantizeToFrames,
+  snapToKey,
+} from "../src/features/replay/fineSeek.ts";
 
 // Demo replay client logic (design 11-07-demo-replay-slui §2, §3, §11): reducer, position, timeline, player list,
 // commands, the seek pacer, catalog queries and the HUD clock.
@@ -283,6 +293,97 @@ const enter = (event = stateEvent, at = T0) => replayReducer(replayReducer(live,
   for (const seek of burst) assert.ok(burst.filter((other) => other.at >= seek.at && other.at < seek.at + 1_000).length <= 2, "at most 2 seeks in any second");
   assert.equal(burst.reduce((sum, seek) => sum + seek.delta_ms, 0), 1_000_000, "no step is lost");
   assert.ok(burst.every((seek) => seek.at >= t0));
+}
+
+{
+  // Fine positioning (task 12-03-replay-fine-seek): frames merge with frames, a different kind queues behind (first in,
+  // first out, so a frame step after a 1 s step stays frame-exact), an absolute target clears the queue, more than 600
+  // frames leave as several steps; zero sums send nothing.
+  let now = 0;
+  const timers = [];
+  const sent = [];
+  const pacer = createSeekPacer({
+    now: () => now,
+    schedule(callback, ms) {
+      const timer = { at: now + ms, callback, cancelled: false };
+      timers.push(timer);
+      return () => { timer.cancelled = true; };
+    },
+    send: (seek) => sent.push(seek),
+  });
+  const advance = (ms) => {
+    const until = now + ms;
+    for (;;) {
+      const next = timers.filter((timer) => !timer.cancelled && timer.at <= until).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      now = next.at;
+      next.cancelled = true;
+      next.callback();
+    }
+    now = until;
+  };
+  pacer.stepFrames(-1);
+  assert.deepEqual(sent, [{ frames: -1 }], "the first frame step goes at once");
+  for (let i = 0; i < 5; i += 1) { advance(30); pacer.stepFrames(-1); }
+  assert.equal(pacer.pending(), true);
+  advance(1_000);
+  assert.deepEqual(sent.at(-1), { frames: -5 }, "held frame steps merge");
+  assert.equal(pacer.pending(), false);
+  sent.length = 0;
+  advance(1_000);
+  pacer.seekBy(1_000); pacer.seekBy(1_000); pacer.stepFrames(1); pacer.stepFrames(1); pacer.seekBy(-1_000);
+  advance(2_000);
+  assert.deepEqual(sent, [{ delta_ms: 1_000 }, { delta_ms: 1_000 }, { frames: 2 }, { delta_ms: -1_000 }], "kinds keep their order");
+  sent.length = 0;
+  advance(1_000);
+  pacer.stepFrames(1); pacer.stepFrames(3); pacer.seekTo(60_000); pacer.stepFrames(2);
+  advance(2_000);
+  assert.deepEqual(sent, [{ frames: 1 }, { position_ms: 60_000 }, { frames: 2 }], "an absolute target clears what waits, later frames follow it");
+  sent.length = 0;
+  advance(1_000);
+  pacer.stepFrames(1); pacer.stepFrames(700); pacer.stepFrames(-700);
+  advance(2_000);
+  assert.deepEqual(sent, [{ frames: 1 }], "a zero sum of frames sends nothing");
+  sent.length = 0;
+  advance(1_000);
+  pacer.seekTo(0); pacer.stepFrames(1_300);
+  advance(3_000);
+  assert.deepEqual(sent, [{ position_ms: 0 }, { frames: 600 }, { frames: 600 }, { frames: 100 }], "over 600 frames: several steps, one per window");
+
+  // Commands: one frame forward is the plain `step` older servers know; anything else carries `frames`.
+  assert.equal(parseCommand(replayControl({ action: "step", frames: -1 })).ok, true);
+  assert.equal(parseCommand(replayControl({ action: "step", frames: 601 })).ok, false);
+
+  // Typed time, ruler, snapping, keys, wheel.
+  assert.equal(formatDemoTimePrecise(60_517), "01:00.517");
+  assert.deepEqual(parseSeekTime("01:00.517", 2_512_000), { ok: true, ms: 60_517 });
+  assert.deepEqual(parseSeekTime(" 1:00.5 ", 2_512_000), { ok: true, ms: 60_500 }, "fractions pad right");
+  assert.deepEqual(parseSeekTime("75.25", 2_512_000), { ok: true, ms: 75_250 }, "plain seconds");
+  assert.equal(parseSeekTime("01:60.000", 2_512_000).ok, false, "seconds over 59");
+  assert.equal(parseSeekTime("abc", 2_512_000).ok, false);
+  assert.equal(parseSeekTime("", 2_512_000).ok, false);
+  assert.equal(parseSeekTime("99:00", 2_512_000).ok, false, "past the end");
+  const ticks = fineRulerTicks(59_850, 61_050, 2_512_000);
+  assert.deepEqual(ticks.map((tick) => tick.atMs), [59_900, 60_000, 60_100, 60_200, 60_300, 60_400, 60_500, 60_600, 60_700, 60_800, 60_900, 61_000]);
+  assert.deepEqual([ticks[1].kind, ticks[6].kind, ticks[2].kind], ["second", "half", "minor"]);
+  assert.deepEqual(fineRulerTicks(-500, 300, 250).map((tick) => tick.atMs), [0, 100, 200], "kept inside the recording");
+  assert.equal(formatRulerSecond(61_000), "01:01");
+  assert.ok(Math.abs(quantizeToFrames(60_000, 40) - (60_000 + 2 * 1000 / 60)) < 1e-9, "40 ms is two frames");
+  assert.equal(quantizeToFrames(60_000, 5), 60_000, "less than half a frame stays");
+  assert.equal(snapToKey(60_480, [58_000, 60_500, 62_000], 37.5), 60_500, "a key within reach");
+  assert.equal(snapToKey(60_400, [58_000, 60_500, 62_000], 37.5), 60_400, "none within reach");
+  const keys = [58_000, 60_500, 62_000];
+  assert.equal(adjacentCameraKey(keys, 60_500, "next"), 2, "next is strictly after");
+  assert.equal(adjacentCameraKey(keys, 60_500, "prev"), 0, "previous is strictly before");
+  assert.equal(adjacentCameraKey(keys, 70_000, "next"), 2, "past the last: the last (plugin key_step)");
+  assert.equal(adjacentCameraKey(keys, 1_000, "prev"), 0, "before the first: the first");
+  assert.equal(adjacentCameraKey([], 1_000, "next"), null);
+  const notches = createWheelNotches();
+  assert.equal(notches({ deltaX: 0, deltaY: 100, deltaMode: 0 }), 1, "a notch down = later");
+  assert.equal(notches({ deltaX: 0, deltaY: -200, deltaMode: 0 }), -2);
+  assert.equal(notches({ deltaX: 100, deltaY: 0, deltaMode: 0 }), 1, "Shift + wheel arrives horizontal");
+  assert.equal(notches({ deltaX: 0, deltaY: 3, deltaMode: 1 }), 1, "line mode");
+  assert.deepEqual([40, 40, 40].map((deltaY) => notches({ deltaX: 0, deltaY, deltaMode: 0 })), [0, 0, 1], "a touchpad's small deltas add up");
 }
 
 {

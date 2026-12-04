@@ -30,6 +30,7 @@
 - [ ] **AC5** 上 / 下一个关键帧按钮与面板单击关键帧行为一致。
 - [ ] `npm test`、`npm run lint`、`npm run build:local` 通过；对 fake-plugin `--replay` 自测通过。
 
-## Open questions
+## Decisions
 
-- 后退一帧：协议只有前进的 `step`，后退用 `seek delta_ms` 约 −17 ms；需确认插件跳转会落到准确的帧（设计阶段核对插件 / fake-replay 的跳转取整）。
+- 2026-12-04 用户确认放大时间轴布局（示意图：回放栏上方 44 px 可开关标尺）。
+- 2026-12-04 核对插件后确认改协议（design.md §1–2）：`step` 加带符号的 `frames`，`seek position_ms` 覆盖整个毫秒；协议、fake-replay、插件三个仓库都在本任务里改，插件与 backend 只合入本地 main。

@@ -1400,7 +1400,7 @@ console.log("contract smoke: ok");
 
   // Commands: every example parses; field rules.
   assert.deepEqual(COMMAND_KINDS.filter(isReplayCommandKind), [...REPLAY_COMMAND_KINDS], "replay kinds are command kinds");
-  for (const name of ["catalog", "load", "unload", "control-seek", "control-speed", "control-round", "pov", "pov-free", "pin", "unpin"]) {
+  for (const name of ["catalog", "load", "unload", "control-seek", "control-speed", "control-round", "control-step", "pov", "pov-free", "pin", "unpin"]) {
     const command = v0(`command-replay-${name}.example.json`);
     assert.equal(parseCommand(command).ok, true, `command-replay-${name} parses`);
     assert.equal(parseCommandResult({ command_id: command.command_id, command_kind: command.kind, status: "accepted" }).ok, true, `${command.kind} results parse`);
@@ -1408,6 +1408,13 @@ console.log("contract smoke: ok");
   const control = (fields) => parseCommand({ kind: "command.replay.control", command_id: "c-1", ...fields }).ok;
   for (const action of ["play", "pause", "toggle", "step"]) assert.equal(control({ action }), true, `${action} needs no fields`);
   assert.equal(control({ action: "play", speed: 1 }), false, "play takes no speed");
+  assert.equal(control({ action: "step", frames: -1 }), true, "step back one frame");
+  assert.equal(control({ action: "step", frames: 600 }), true);
+  assert.equal(control({ action: "step", frames: -600 }), true);
+  assert.equal(control({ action: "step", frames: 0 }), false, "zero frames");
+  assert.equal(control({ action: "step", frames: 601 }), false, "more than 600 frames");
+  assert.equal(control({ action: "step", frames: 1.5 }), false, "whole frames only");
+  assert.equal(control({ action: "play", frames: 1 }), false, "only step takes frames");
   assert.equal(control({ action: "speed", speed: 0.25 }), true);
   assert.equal(control({ action: "speed", speed: 4 }), true);
   assert.equal(control({ action: "speed", speed: 5 }), false, "speed above 4");

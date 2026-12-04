@@ -5,7 +5,10 @@ import { useOverlayVisible } from "../../platform/overlayVisibility.ts";
 import { useOverlayScale } from "../../shared/overlay.ts";
 import { ROLE_COLORS } from "../../shared/roleColors.ts";
 import type { RoundHudViewModel } from "../hud/model.ts";
-import { createSeekPacer, killSeekPositionMs, REPLAY_KILL_LEAD_MS, REPLAY_STEP_MS, replayControl, replayPov, replayUnload } from "./commands.ts";
+import { createSeekPacer, killSeekPositionMs, REPLAY_FRAME_MS, REPLAY_KILL_LEAD_MS, REPLAY_STEP_MS, replayControl, replayPov, replayUnload, type PacedSeek } from "./commands.ts";
+import { adjacentCameraKey, createWheelNotches, FINE_SECOND_MS, formatDemoTimePrecise, parseSeekTime, SLOW_DRAG_FACTOR } from "./fineSeek.ts";
+import { ReplayFineRuler, type FineRulerHandle, type FineRulerKey } from "./ReplayFineRuler.tsx";
+import "./ReplayFineRuler.css";
 import {
   actionStartAt,
   currentRoundAt,
@@ -58,6 +61,13 @@ export type ReplayControllerProps = {
   idleHint?: string | null;
   /** The camera panel's selected path shot (`cameraTimelineMarks`): key ticks and its span, drawn on the band row. */
   cameraMarks?: CameraTimelineMarks | null;
+  /** The same shot's keys in time (the zoomed timeline's diamonds, the previous / next key buttons). */
+  cameraKeys?: readonly FineRulerKey[] | null;
+  /** Jumps to the shot's key `index` like a click on the panel's key row (`gotoCameraKey`). */
+  onGotoCameraKey?(index: number): void;
+  /** The zoomed timeline over the full bar (task 12-03-replay-fine-seek), toggled by the bar's magnifier. */
+  fineOpen?: boolean;
+  onToggleFine?(): void;
 };
 
 const STEP_SECONDS = REPLAY_STEP_MS / 1_000;
@@ -65,6 +75,8 @@ const STEP_SECONDS = REPLAY_STEP_MS / 1_000;
 const THUMB_PX = 16;
 const SPEED_THUMB_PX = 16;
 const QUIT_CONFIRM_MS = 3_000;
+/** How long a local status line (a refused typed time) stays. */
+const HINT_MS = 3_000;
 
 /** `text` PLAY_TIP: the play button's, read when drawn (CS2 `ShowPlayButtonTooltip` updates it on a click). */
 type Tooltip = { text: string; x: number; y: number };
@@ -79,7 +91,7 @@ function canvasBox(element: Element, canvas: HTMLElement | null, scale: number) 
   return { left: (box.left - origin.left) / scale, top: (box.top - origin.top) / scale, width: box.width / scale, height: box.height / scale };
 }
 
-export const ReplayController = memo(function ReplayController({ mode, interactive, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onRelease, idleHint = null, cameraMarks = null }: ReplayControllerProps) {
+export const ReplayController = memo(function ReplayController({ mode, interactive, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onRelease, idleHint = null, cameraMarks = null, cameraKeys = null, onGotoCameraKey, fineOpen = false, onToggleFine }: ReplayControllerProps) {
   const scale = useOverlayScale();
   const visible = useOverlayVisible();
   const full = mode === "full";
@@ -99,15 +111,23 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
   const sliderRef = useRef<HTMLDivElement>(null);
   const timeRef = useRef<HTMLSpanElement>(null);
   const roundRef = useRef<HTMLSpanElement>(null);
+  const fineTimeRef = useRef<HTMLButtonElement>(null);
+  const fineRef = useRef<FineRulerHandle>(null);
   const dragRef = useRef<number | null>(null);
+  /** Where a seek the pacer still holds will land: the bar shows it at once (no snap back while it waits). */
+  const previewRef = useRef<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const positionNow = useCallback(() => replayPositionAt(replay, Date.now()), [replay]);
+  /** The position the bar shows: a drag, then a held seek, then the (optimistic) playback. */
+  const shownMs = useCallback(() => dragRef.current ?? previewRef.current ?? positionNow()?.positionMs ?? 0, [positionNow]);
   const paint = useCallback(() => {
     const position = positionNow();
     if (!demo || !position) return;
-    const positionMs = dragRef.current ?? position.positionMs;
+    const positionMs = dragRef.current ?? previewRef.current ?? position.positionMs;
     sliderRef.current?.style.setProperty("--replay-progress", String(Math.min(1, Math.max(0, positionMs / Math.max(1, demo.duration_ms)))));
     if (timeRef.current) timeRef.current.textContent = `${formatDemoTime(positionMs)} / ${formatDemoTime(demo.duration_ms)}`;
+    if (fineTimeRef.current) fineTimeRef.current.textContent = formatDemoTimePrecise(positionMs);
+    fineRef.current?.paint(positionMs);
     if (roundRef.current) roundRef.current.textContent = String(roundCountAt(demo.timeline, positionMs));
   }, [demo, positionNow]);
   useLayoutEffect(paint);
@@ -128,21 +148,40 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
   positionRef.current = positionNow;
   const waitRef = useRef(commandWaitMs);
   waitRef.current = commandWaitMs;
-  const pacer = useMemo(() => createSeekPacer({
-    now: Date.now,
-    waitMs: () => waitRef.current(),
-    schedule(callback, ms) {
-      const timer = window.setTimeout(callback, ms);
-      return () => window.clearTimeout(timer);
-    },
-    send(seek) {
-      const position = positionRef.current();
-      const target = "position_ms" in seek ? seek.position_ms : (position?.positionMs ?? 0) + seek.delta_ms;
-      const clamped = position ? Math.min(position.durationMs, Math.max(0, target)) : null;
-      onCommand(replayControl({ action: "seek", ...seek } as Parameters<typeof replayControl>[0]), clamped);
-    },
-  }), [onCommand]);
+  const pacer = useMemo(() => {
+    const created = createSeekPacer({
+      now: Date.now,
+      waitMs: () => waitRef.current(),
+      schedule(callback, ms) {
+        const timer = window.setTimeout(callback, ms);
+        return () => window.clearTimeout(timer);
+      },
+      send(seek: PacedSeek) {
+        const position = positionRef.current();
+        const from = position?.positionMs ?? 0;
+        // A frame step lands on the server's next recorded tick; the bar estimates it at 60 Hz until told.
+        const target = "position_ms" in seek ? seek.position_ms : "delta_ms" in seek ? from + seek.delta_ms : Math.round(from + seek.frames * REPLAY_FRAME_MS);
+        const clamped = position ? Math.min(position.durationMs, Math.max(0, target)) : null;
+        // Nothing left behind it: the playback's pending seek takes over from the preview.
+        if (!created.pending()) previewRef.current = null;
+        if ("frames" in seek) onCommand(replayControl(seek.frames === 1 ? { action: "step" } : { action: "step", frames: seek.frames }), clamped);
+        else onCommand(replayControl({ action: "seek", ...seek } as Parameters<typeof replayControl>[0]), clamped);
+      },
+    });
+    return created;
+  }, [onCommand]);
   useEffect(() => () => pacer.cancel(), [pacer]);
+  /** Every bar seek: draw where it lands now, then let the pacer merge and send it. */
+  const seek = useCallback((kind: "to" | "by" | "frames", value: number) => {
+    const durationMs = demo?.duration_ms ?? 0;
+    const from = shownMs();
+    const target = kind === "to" ? value : kind === "by" ? from + value : from + value * REPLAY_FRAME_MS;
+    previewRef.current = Math.min(durationMs, Math.max(0, target));
+    if (kind === "to") pacer.seekTo(Math.round(value));
+    else if (kind === "by") pacer.seekBy(value);
+    else pacer.stepFrames(value);
+    paint();
+  }, [demo, pacer, paint, shownMs]);
 
   // --- Timeline geometry -------------------------------------------------------------------------------------------
   const geometry = useMemo(() => demo ? timelineGeometry(demo, replaySlotTeams(demo, hud)) : null, [demo, hud]);
@@ -154,25 +193,86 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
     const thumb = THUMB_PX * scale;
     return Math.min(1, Math.max(0, (clientX - box.left - thumb / 2) / Math.max(1, box.width - thumb)));
   }, [scale]);
+  // Drags move by the pointer's distance, a tenth of it with Shift held (R3): without Shift the thumb follows the
+  // pointer exactly, and pressing or releasing Shift mid-drag never jumps.
+  const dragXRef = useRef(0);
   const onSliderDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!operable || !demo || event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = fractionAt(event.clientX) * demo.duration_ms;
+    dragXRef.current = event.clientX;
     setDragging(true);
     paint();
   };
   const onSliderMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragRef.current === null || !demo) return;
-    dragRef.current = fractionAt(event.clientX) * demo.duration_ms;
+    const slider = sliderRef.current;
+    if (dragRef.current === null || !demo || !slider) return;
+    const travel = Math.max(1, slider.getBoundingClientRect().width - THUMB_PX * scale);
+    const dx = event.clientX - dragXRef.current;
+    dragXRef.current = event.clientX;
+    dragRef.current = Math.min(demo.duration_ms, Math.max(0, dragRef.current + dx / travel * demo.duration_ms * (event.shiftKey ? SLOW_DRAG_FACTOR : 1)));
     paint();
   };
   const finishDrag = (send: boolean) => {
     const target = dragRef.current;
     dragRef.current = null;
     setDragging(false);
-    if (send && target !== null) pacer.seekTo(Math.round(target));
+    if (send && target !== null) seek("to", Math.round(target));
     paint();
   };
+
+  // --- Typed time (R5) and the bar's own status line ---------------------------------------------------------------
+  const [editing, setEditing] = useState<"bar" | "fine" | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  useEffect(() => {
+    if (hint === null) return undefined;
+    const timer = window.setTimeout(() => setHint(null), HINT_MS);
+    return () => window.clearTimeout(timer);
+  }, [hint]);
+  /** Enter in the time field: a valid time seeks (true closes the field); anything else sends nothing and says why. */
+  const submitTime = (text: string): boolean => {
+    if (!demo) return true;
+    const parsed = parseSeekTime(text, demo.duration_ms);
+    if (!parsed.ok) {
+      setHint(parsed.error);
+      return false;
+    }
+    setHint(null);
+    seek("to", parsed.ms);
+    return true;
+  };
+  const timeField = (where: "bar" | "fine") => (
+    <TimeField initial={formatDemoTimePrecise(shownMs())} onSubmit={(text) => { if (submitTime(text)) setEditing(null); }}
+      onCancel={() => setEditing((open) => open === where ? null : open)} />
+  );
+
+  // --- Wheel over the timelines (R2): a notch ±1 s, with Shift ±1 frame ---------------------------------------------
+  const fineRootRef = useRef<HTMLDivElement>(null);
+  const wheelRef = useRef<(event: WheelEvent) => void>(() => undefined);
+  const notchesRef = useRef(createWheelNotches());
+  wheelRef.current = (event: WheelEvent) => {
+    event.preventDefault();
+    if (!demo) return;
+    const notches = notchesRef.current(event);
+    if (notches !== 0) seek(event.shiftKey ? "frames" : "by", event.shiftKey ? notches : notches * FINE_SECOND_MS);
+  };
+  const fineShown = full && fineOpen && demo !== null;
+  useEffect(() => {
+    if (!operable) return undefined;
+    const targets = [sliderRef.current, fineRootRef.current].filter((element): element is HTMLDivElement => element !== null);
+    const onWheel = (event: WheelEvent) => wheelRef.current(event);
+    // Not passive: the page must not scroll or zoom under the bar.
+    for (const target of targets) target.addEventListener("wheel", onWheel, { passive: false });
+    return () => { for (const target of targets) target.removeEventListener("wheel", onWheel); };
+  }, [operable, fineShown]);
+
+  // --- Camera keys (R6): previous / next like a click on the panel's key row ------------------------------------------
+  const keyTimes = useMemo(() => cameraKeys?.map((key) => key.atMs) ?? [], [cameraKeys]);
+  const stepKey = (direction: "prev" | "next") => {
+    const index = adjacentCameraKey(keyTimes, shownMs(), direction);
+    if (index !== null) onGotoCameraKey?.(index);
+  };
+  const keysDisabled = demo === null || keyTimes.length === 0 || !onGotoCameraKey;
 
   // --- Popups, tooltip, quit confirmation -------------------------------------------------------------------------
   const [popup, setPopup] = useState<{ kind: Popup; left: number; width?: number }>({ kind: null, left: 0 });
@@ -189,6 +289,7 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
     setPopup({ kind: null, left: 0 });
     setTooltip(null);
     setQuitArmed(false);
+    setEditing(null);
     dragRef.current = null;
     setDragging(false);
   }, [operable]);
@@ -264,12 +365,12 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
     const list = highlights.intervals;
     if (list.length === 0) return;
     const index = replayIntervalIndexAt(list, position());
-    pacer.seekTo(list[Math.min(list.length - 1, Math.max(0, index + step))].startMs);
+    seek("to", list[Math.min(list.length - 1, Math.max(0, index + step))].startMs);
   };
   const restartRound = () => {
     if (!demo) return;
     const round = currentRoundAt(demo.timeline, position());
-    if (round === null) pacer.seekTo(demo.timeline.warmup?.start_ms ?? 0);
+    if (round === null) seek("to", demo.timeline.warmup?.start_ms ?? 0);
     else onCommand(replayControl({ action: "round", round }), demo.timeline.rounds.find((mark) => mark.round === round)?.at_ms ?? null);
   };
   const nextEvent = () => {
@@ -278,12 +379,12 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
       // CS2 OnGotoNextHighlightEvent: the watched player's next kill or death, 2 s before it, without changing player.
       const at = position();
       const next = events.find((event) => event.atMs - REPLAY_KILL_LEAD_MS > at);
-      if (next) pacer.seekTo(killSeekPositionMs(next.atMs));
+      if (next) seek("to", killSeekPositionMs(next.atMs));
       return;
     }
     const next = nextKillAfter(demo.timeline, position(), REPLAY_KILL_LEAD_MS);
     if (!next) return;
-    pacer.seekTo(next.seekMs);
+    seek("to", next.seekMs);
     if (next.killerSlot !== null) spectate(next.killerSlot);
   };
   const toggleCamera = () => {
@@ -313,8 +414,9 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
           else onRelease();
           return true;
         case " ": if (!event.repeat) onPlay(); return true;
-        case "ArrowLeft": pacer.seekBy(-REPLAY_STEP_MS); return true;
-        case "ArrowRight": pacer.seekBy(REPLAY_STEP_MS); return true;
+        // Shift: ±1 s (R1); auto-repeat adds up in the pacer.
+        case "ArrowLeft": seek("by", event.shiftKey ? -FINE_SECOND_MS : -REPLAY_STEP_MS); return true;
+        case "ArrowRight": seek("by", event.shiftKey ? FINE_SECOND_MS : REPLAY_STEP_MS); return true;
         case "ArrowUp":
         case "ArrowDown": {
           if (!playback || event.repeat) return true;
@@ -324,8 +426,13 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
         }
         case "PageUp": if (!event.repeat) { if (highlightsOn) stepHighlight(-1); else stepRound(-1); } return true;
         case "PageDown": if (!event.repeat) { if (highlightsOn) stepHighlight(1); else stepRound(1); } return true;
-        case ".": if (!event.repeat) onCommand(replayControl({ action: "step" })); return true;
-        default: return false;
+        default:
+          // `,` / `.` one frame back / forward (by key position, so Shift or a layout's `<` / `>` change nothing).
+          if ((event.code === "Comma" || event.code === "Period") && !event.ctrlKey && !event.altKey && !event.metaKey) {
+            seek("frames", event.code === "Comma" ? -1 : 1);
+            return true;
+          }
+          return false;
       }
     })();
     if (handled) event.preventDefault();
@@ -339,6 +446,7 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
 
   // --- Status line (SLGO's own: CS2 has no load states) ------------------------------------------------------------
   const status = replay.notice?.text
+    ?? hint
     ?? (current?.loading ? REPLAY_TEXT.loading(current.loading.match_id) : null)
     ?? (current?.load_error ? REPLAY_TEXT.loadFailed(current.load_error.match_id, current.load_error.reason) : null)
     ?? (demo === null ? REPLAY_TEXT.noDemo : null)
@@ -349,7 +457,7 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
   const actionStart = demo ? actionStartAt(demo.timeline, position()) : null;
   const playerPrevRef = useRef<HTMLButtonElement>(null);
   const playerNextRef = useRef<HTMLButtonElement>(null);
-  const disabled = demo === null;
+  const noDemo = demo === null;
 
   return (
     <section className="replay-overlay" aria-label="回放控制">
@@ -368,9 +476,37 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
                 <button type="button" className="replay-popup__entry" onClick={() => { stepHighlight(0); setPopup({ kind: null, left: 0 }); }}>{REPLAY_TEXT.highlightStart}</button>
               ) : <button type="button" className="replay-popup__entry" onClick={() => { restartRound(); setPopup({ kind: null, left: 0 }); }}>{REPLAY_TEXT.roundStart}</button>}
               {!highlightsOn && actionStart !== null ? (
-                <button type="button" className="replay-popup__entry" onClick={() => { pacer.seekTo(actionStart); setPopup({ kind: null, left: 0 }); }}>{REPLAY_TEXT.actionStart}</button>
+                <button type="button" className="replay-popup__entry" onClick={() => { seek("to", actionStart); setPopup({ kind: null, left: 0 }); }}>{REPLAY_TEXT.actionStart}</button>
               ) : null}
             </div>
+          ) : null}
+          {fineShown && demo ? (
+            <ReplayFineRuler ref={fineRef} rootRef={fineRootRef} durationMs={demo.duration_ms} scale={scale} keys={cameraKeys} operable={operable}
+              shownMs={shownMs} onScrub={(positionMs) => seek("to", positionMs)}
+              start={<>
+                {editing === "fine" ? timeField("fine") : (
+                  <button ref={fineTimeRef} type="button" className="replay-fine__time" aria-label="输入时刻" {...tip(REPLAY_TEXT.tooltip.typeTime)}
+                    onClick={() => { setTooltip(null); setEditing("fine"); }} />
+                )}
+                <button type="button" className="replay-interactive" disabled={keysDisabled} aria-label={REPLAY_TEXT.tooltip.keyPrev}
+                  {...tip(REPLAY_TEXT.tooltip.keyPrev)} onClick={() => stepKey("prev")}>
+                  <span className="replay-icon replay-icon--key-step" data-mirrored />
+                </button>
+                <button type="button" className="replay-interactive" aria-label={REPLAY_TEXT.tooltip.frameBack}
+                  {...tip(REPLAY_TEXT.tooltip.frameBack)} onClick={() => seek("frames", -1)}>
+                  <span className="replay-icon replay-icon--frame-step" data-mirrored />
+                </button>
+              </>}
+              end={<>
+                <button type="button" className="replay-interactive" aria-label={REPLAY_TEXT.tooltip.frameForward}
+                  {...tip(REPLAY_TEXT.tooltip.frameForward)} onClick={() => seek("frames", 1)}>
+                  <span className="replay-icon replay-icon--frame-step" />
+                </button>
+                <button type="button" className="replay-interactive" disabled={keysDisabled} aria-label={REPLAY_TEXT.tooltip.keyNext}
+                  {...tip(REPLAY_TEXT.tooltip.keyNext)} onClick={() => stepKey("next")}>
+                  <span className="replay-icon replay-icon--key-step" />
+                </button>
+              </>} />
           ) : null}
           <div ref={contents} className="replay-contents">
             <div ref={sliderRef} className="replay-slider-row" data-dragging={dragging || undefined}
@@ -407,75 +543,84 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
                   <button key={`${event.atMs}-${index}`} type="button" tabIndex={-1} className={`replay-highlight-icon replay-highlight-icon--${event.kind}`}
                     style={{ "--at": event.at } as CSSProperties} aria-label={event.kind === "kill" ? "击杀" : "死亡"}
                     onPointerDown={(pointer) => pointer.stopPropagation()}
-                    onClick={() => pacer.seekTo(killSeekPositionMs(event.atMs))} />
+                    onClick={() => seek("to", killSeekPositionMs(event.atMs))} />
                 ))}
               </div>
               {demo ? <span className="replay-slider-thumb" /> : null}
             </div>
             {full ? (
               <div className="replay-control-row">
-                <button type="button" className="replay-play" data-paused={paused || undefined} disabled={disabled}
+                <button type="button" className="replay-play" data-paused={paused || undefined} disabled={noDemo}
                   aria-label={paused ? REPLAY_TEXT.tooltip.play : REPLAY_TEXT.tooltip.pause} onClick={onPlay} {...tip(PLAY_TIP)}>
                   <span className="replay-play__icon replay-play__icon--play" />
                   <span className="replay-play__icon replay-play__icon--pause" />
                 </button>
                 <div className="replay-speed">
-                  <SpeedSlider stop={speedStop} disabled={disabled} scale={scale} onStop={setSpeedStop} />
+                  <SpeedSlider stop={speedStop} disabled={noDemo} scale={scale} onStop={setSpeedStop} />
                   <span className="replay-speed__label">{speedLabel}</span>
                 </div>
                 <div className="replay-time">
                   <span>{REPLAY_TEXT.timeLabel}</span>
-                  <span ref={timeRef} className="replay-time__value" />
+                  {editing === "bar" ? timeField("bar") : (
+                    <span ref={timeRef} className="replay-time__value" data-editable={operable && !noDemo ? true : undefined}
+                      onClick={() => { if (operable && !noDemo) { setTooltip(null); setEditing("bar"); } }} {...tip(REPLAY_TEXT.tooltip.typeTime)} />
+                  )}
                 </div>
                 <div className="replay-group replay-time-controls">
-                  <Interactive label={REPLAY_TEXT.minusSeconds(STEP_SECONDS)} disabled={disabled} tip={tip(REPLAY_TEXT.tooltip.stepBackward(STEP_SECONDS))}
-                    onClick={() => pacer.seekBy(-REPLAY_STEP_MS)} />
+                  <Interactive label={REPLAY_TEXT.minusSeconds(STEP_SECONDS)} disabled={noDemo} tip={tip(REPLAY_TEXT.tooltip.stepBackward(STEP_SECONDS))}
+                    onClick={() => seek("by", -REPLAY_STEP_MS)} />
                   <span className="replay-icon replay-icon--clock" aria-hidden="true" />
-                  <Interactive label={REPLAY_TEXT.plusSeconds(STEP_SECONDS)} disabled={disabled} tip={tip(REPLAY_TEXT.tooltip.stepForward(STEP_SECONDS))}
-                    onClick={() => pacer.seekBy(REPLAY_STEP_MS)} />
+                  <Interactive label={REPLAY_TEXT.plusSeconds(STEP_SECONDS)} disabled={noDemo} tip={tip(REPLAY_TEXT.tooltip.stepForward(STEP_SECONDS))}
+                    onClick={() => seek("by", REPLAY_STEP_MS)} />
+                  {/* SLGO: the zoomed timeline (task 12-03-replay-fine-seek). */}
+                  <button type="button" className="replay-interactive replay-interactive--icon replay-fine-toggle" data-active={fineOpen || undefined}
+                    aria-pressed={fineOpen} aria-label={REPLAY_TEXT.tooltip.fineTimeline} disabled={noDemo}
+                    {...tip(REPLAY_TEXT.tooltip.fineTimeline)} onClick={() => onToggleFine?.()}>
+                    <span className="replay-icon replay-icon--zoom" />
+                  </button>
                 </div>
                 <div className="replay-group replay-round-controls">
-                  <Interactive icon="skip" mirrored disabled={disabled || (highlightsOn ? highlights.intervals.length === 0 : rounds.length === 0)}
+                  <Interactive icon="skip" mirrored disabled={noDemo || (highlightsOn ? highlights.intervals.length === 0 : rounds.length === 0)}
                     label={REPLAY_TEXT.tooltip.roundPrev} iconOnly tip={tip(REPLAY_TEXT.tooltip.roundPrev)}
                     onClick={() => highlightsOn ? stepHighlight(-1) : stepRound(-1)} />
-                  <button type="button" className="replay-interactive replay-round-restart" disabled={disabled}
+                  <button type="button" className="replay-interactive replay-round-restart" disabled={noDemo}
                     onClick={(event) => openPopup("round", event.currentTarget)}>
                     {/* CS2 #IntervalLabel: 「高光时刻」 with the number hidden in highlights mode. */}
                     <span>{highlightsOn ? REPLAY_TEXT.highlight : REPLAY_TEXT.round}</span>
                     <span ref={roundRef} className="replay-round-number" hidden={highlightsOn} />
                   </button>
-                  <Interactive icon="skip" disabled={disabled || (highlightsOn ? highlights.intervals.length === 0 : rounds.length === 0)}
+                  <Interactive icon="skip" disabled={noDemo || (highlightsOn ? highlights.intervals.length === 0 : rounds.length === 0)}
                     label={REPLAY_TEXT.tooltip.roundNext} iconOnly tip={tip(REPLAY_TEXT.tooltip.roundNext)}
                     onClick={() => highlightsOn ? stepHighlight(1) : stepRound(1)} />
                 </div>
                 <div className="replay-group replay-player-controls">
-                  <button ref={playerPrevRef} type="button" className="replay-interactive replay-player-step" disabled={disabled} aria-label={REPLAY_TEXT.tooltip.playerPrev}
+                  <button ref={playerPrevRef} type="button" className="replay-interactive replay-player-step" disabled={noDemo} aria-label={REPLAY_TEXT.tooltip.playerPrev}
                     {...tip(REPLAY_TEXT.tooltip.playerPrev)} onClick={() => spectate(cyclePlayer(order, povSlot, -1))}>
                     <span className="replay-icon replay-icon--arrow" />
                   </button>
-                  <button type="button" className="replay-interactive replay-player-name" disabled={disabled}
+                  <button type="button" className="replay-interactive replay-player-name" disabled={noDemo}
                     style={nameColor(watched ? roleOf.get(watched.slot) ?? null : null)} {...tip(REPLAY_TEXT.tooltip.playerList)}
                     onClick={(event) => playerPrevRef.current && playerNextRef.current ? openPopup("players", playerPrevRef.current, playerNextRef.current) : openPopup("players", event.currentTarget)}>
                     {watched?.name ?? REPLAY_TEXT.playerNone}
                   </button>
-                  <button ref={playerNextRef} type="button" className="replay-interactive replay-player-step replay-player-step--next" disabled={disabled}
+                  <button ref={playerNextRef} type="button" className="replay-interactive replay-player-step replay-player-step--next" disabled={noDemo}
                     aria-label={REPLAY_TEXT.tooltip.playerNext} {...tip(REPLAY_TEXT.tooltip.playerNext)} onClick={() => spectate(cyclePlayer(order, povSlot, 1))}>
                     <span className="replay-icon replay-icon--arrow" />
                   </button>
                 </div>
-                <button type="button" className="replay-interactive replay-next-event" disabled={disabled} aria-label={REPLAY_TEXT.tooltip.nextEvent}
+                <button type="button" className="replay-interactive replay-next-event" disabled={noDemo} aria-label={REPLAY_TEXT.tooltip.nextEvent}
                   {...tip(REPLAY_TEXT.tooltip.nextEvent)} onClick={nextEvent}>
                   <span className="replay-icon replay-icon--double-arrows" />
                   <span className="replay-icon replay-icon--crosshair" />
                 </button>
                 <span className="replay-spacer" />
-                <button type="button" className="replay-interactive replay-camera" disabled={disabled} {...tip(REPLAY_TEXT.tooltip.cameraMode)} onClick={toggleCamera}>
+                <button type="button" className="replay-interactive replay-camera" disabled={noDemo} {...tip(REPLAY_TEXT.tooltip.cameraMode)} onClick={toggleCamera}>
                   <span className="replay-icon replay-icon--camera" />
                   <span className="replay-camera__label">{povSlot === null ? REPLAY_TEXT.cameraFree : REPLAY_TEXT.cameraFirstPerson}</span>
                 </button>
                 <button type="button" className="replay-interactive replay-square replay-highlights" data-active={highlightsOn || undefined}
-                  data-disabled={disabled || highlights.disabled || undefined} aria-label={REPLAY_TEXT.tooltip.highlights} aria-pressed={highlightsOn}
-                  {...tip(REPLAY_TEXT.tooltip.highlights)} onClick={() => { if (!disabled && !highlights.disabled) highlights.toggle(); }}>
+                  data-disabled={noDemo || highlights.disabled || undefined} aria-label={REPLAY_TEXT.tooltip.highlights} aria-pressed={highlightsOn}
+                  {...tip(REPLAY_TEXT.tooltip.highlights)} onClick={() => { if (!noDemo && !highlights.disabled) highlights.toggle(); }}>
                   <span className="replay-icon replay-icon--film" />
                 </button>
                 {/* SLGO's recordings list where CS2 has its settings button (SLUI has no settings popup). */}
@@ -483,7 +628,7 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
                   {...tip(REPLAY_TEXT.tooltip.catalog)} onClick={onToggleCatalog}>
                   <span className="replay-icon replay-icon--list" />
                 </button>
-                <button type="button" className="replay-interactive replay-end" data-armed={quitArmed || undefined} disabled={disabled}
+                <button type="button" className="replay-interactive replay-end" data-armed={quitArmed || undefined} disabled={noDemo}
                   {...tip(REPLAY_TEXT.tooltip.endPlaybackAll)} onClick={quit}>
                   {quitArmed ? REPLAY_TEXT.quitConfirm : REPLAY_TEXT.quit}
                 </button>
@@ -500,6 +645,29 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
     </section>
   );
 });
+
+/** The typed-time field (R5): `mm:ss.fff` selected on open; Enter submits, Esc or leaving it cancels. */
+function TimeField({ initial, onSubmit, onCancel }: { initial: string; onSubmit(text: string): void; onCancel(): void }) {
+  const [text, setText] = useState(initial);
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <input className="replay-time-input" aria-label="输入时刻" aria-invalid={invalid} value={text} autoFocus spellCheck={false}
+      onFocus={(event) => event.currentTarget.select()}
+      onChange={(event) => { setText(event.target.value); setInvalid(false); }}
+      onBlur={onCancel}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          setInvalid(true);
+          onSubmit(text);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel();
+        }
+      }} />
+  );
+}
 
 function Interactive({ label, icon, iconOnly, mirrored, disabled, tip, onClick }: {
   label: string;

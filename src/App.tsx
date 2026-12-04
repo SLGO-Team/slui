@@ -36,7 +36,8 @@ import type { ReplayCatalogFilters } from "./features/replay/model";
 import { ReplayController, ReplayHighlightFade } from "./features/replay/ReplayController";
 import { ReplayCatalogPanel } from "./features/replay/ReplayCatalogPanel";
 import { ReplayCameraPanel } from "./features/replay/camera/ReplayCameraPanel";
-import { cameraRadarPath, cameraTimelineMarks, selectCameraPanel } from "./features/replay/camera/model";
+import { cameraFineKeys, cameraRadarPath, cameraTimelineMarks, selectCameraPanel } from "./features/replay/camera/model";
+import { gotoCameraKey } from "./features/replay/camera/commands";
 import { HudTimeContext, wallDelayUntil } from "./shared/hudTime";
 import { createOverlayWindowController, type SlgoConnection } from "./platform";
 import type * as DebugHarnessModule from "./mocks/harness";
@@ -1041,9 +1042,19 @@ function App({ harness }: AppProps) {
   const cameraMarks = useMemo(() => cameraView && replayDemo ? cameraTimelineMarks(cameraView.shot, replayDemo.duration_ms, cameraView.selectedKey) : null,
     [cameraView, replayDemo]);
   const cameraPath = useMemo(() => cameraView ? cameraRadarPath(cameraView.shot, cameraView.selectedKey) : null, [cameraView]);
+  const cameraKeys = useMemo(() => cameraView ? cameraFineKeys(cameraView.shot, cameraView.selectedKey) : null, [cameraView]);
+  // The zoomed timeline over the full bar (task 12-03-replay-fine-seek): kept for the session, the panel sits above it.
+  const [replayFineOpen, setReplayFineOpen] = useState(false);
+  const toggleReplayFine = useCallback(() => setReplayFineOpen((open) => !open), []);
+  const replayFineShown = replayBarMode === "full" && replayFineOpen && replayDemo !== null;
   const cameraPlayers = useMemo(() => cameraPanelShown && replayDemo ? replayPlayerRows(replayDemo, hud, replayPovSlot) : [],
     [cameraPanelShown, hud, replayDemo, replayPovSlot]);
   const handleCameraCommand = useCallback((command: ReplayCommand) => handleReplayCommand(command), [handleReplayCommand]);
+  const cameraShotName = cameraView?.shot?.name ?? null;
+  const gotoBarCameraKey = useCallback((index: number) => {
+    const key = cameraKeys?.[index];
+    if (cameraShotName !== null && key) gotoCameraKey(handleCameraCommand, setCameraKeyAtMs, cameraShotName, index, key.atMs);
+  }, [cameraKeys, cameraShotName, handleCameraCommand]);
   const replayStateRef = useRef(replayFeature.state);
   replayStateRef.current = replayFeature.state;
   useEffect(() => {
@@ -1076,7 +1087,7 @@ function App({ harness }: AppProps) {
   const minimapControls = useMemo(() => ({ alternateZoomActive: minimapOptions.alternateZoomActive }), [minimapOptions.alternateZoomActive]);
   return (
     <HudTimeContext.Provider value={hudTime}>
-    <main id="SlgoOverlayRoot" data-preview-background={previewBackground} data-replay-bar={replayBarMode ?? undefined}>
+    <main id="SlgoOverlayRoot" data-preview-background={previewBackground} data-replay-bar={replayBarMode ?? undefined} data-replay-fine={replayFineShown || undefined}>
       {teamSelectShown && teamSelect !== null ? (
         <TeamSelect view={teamSelect} onCommand={handleTeamCommand} initialHover={teamSelectHover}
           still={teamSelectDebug !== null && !teamSelectDebug.fade} />
@@ -1130,11 +1141,13 @@ function App({ harness }: AppProps) {
         {replayBarMode !== null ? (
           <ReplayController mode={replayBarMode} interactive={replayControlShown} replay={replayFeature.state} hud={hud} catalogOpen={replayCatalogShown}
             highlights={replayHighlights} commandWaitMs={replayCommandWaitMs} onCommand={handleReplayCommand} onToggleCatalog={toggleReplayCatalog} onRelease={releaseReplayEscape}
-            idleHint={replayIdleHint} cameraMarks={cameraMarks} />
+            idleHint={replayIdleHint} cameraMarks={cameraMarks} cameraKeys={cameraKeys} onGotoCameraKey={gotoBarCameraKey}
+            fineOpen={replayFineOpen} onToggleFine={toggleReplayFine} />
         ) : null}
         {cameraPanelShown && replayCamera && replayDemo ? (
           <ReplayCameraPanel camera={replayCamera} durationMs={replayDemo.duration_ms} players={cameraPlayers} povSlot={replayPovSlot}
-            selectedKeyAtMs={cameraKeyAtMs} onSelectKey={setCameraKeyAtMs} onCommand={handleCameraCommand} interactive={replayControlShown} />
+            selectedKeyAtMs={cameraKeyAtMs} onSelectKey={setCameraKeyAtMs} onCommand={handleCameraCommand} interactive={replayControlShown}
+            raised={replayFineShown} />
         ) : null}
         {replayCatalogShown ? (
           <ReplayCatalogPanel catalog={replayCatalogState} pending={replayFeature.state.pending}
