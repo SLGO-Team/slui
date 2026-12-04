@@ -1,6 +1,7 @@
 import {
   createCommandId,
   MAX_REPLAY_PIN_REASON_LENGTH,
+  REPLAY_MAX_STEP_FRAMES,
   REPLAY_MAX_SPEED,
   REPLAY_MIN_SPEED,
   type ReplayCatalogCommand,
@@ -106,12 +107,17 @@ export function createCommandBudget(limit: { burst: number; perMinute: number },
 
 /** At most one seek per window: 2 per second, the sidecar's sustained rate; the budget may hold one back longer. */
 export const REPLAY_SEEK_WINDOW_MS = 500;
+/** One recorded frame at 60 Hz: the estimate the bar shows for a frame step until the server reports the tick's time. */
+export const REPLAY_FRAME_MS = 1000 / 60;
+
+/** What the pacer sends: an absolute or relative seek, or a frame step (`step` with `frames`). */
+export type PacedSeek = { position_ms: number } | { delta_ms: number } | { frames: number };
 
 export type SeekPacerOptions = {
   now(): number;
   /** Runs `callback` after `ms`; returns a cancel function. */
   schedule(callback: () => void, ms: number): () => void;
-  send(seek: { position_ms: number } | { delta_ms: number }): void;
+  send(seek: PacedSeek): void;
   minIntervalMs?: number;
   /** Extra wait before the next send (the command budget); 0 = none. */
   waitMs?(): number;
@@ -120,55 +126,80 @@ export type SeekPacerOptions = {
 export type SeekPacer = {
   /** An absolute target (drag released, a kill icon, a click on the timeline): replaces anything queued. */
   seekTo(positionMs: number): void;
-  /** A relative step (±10 s, arrow keys with auto-repeat): adds up within the window; a zero sum sends nothing. */
+  /** A relative step (±10 s, ±1 s, arrow keys with auto-repeat): adds up within the window; a zero sum sends nothing. */
   seekBy(deltaMs: number): void;
+  /** Recorded frames (`,` / `.`, Shift + wheel): add up within the window; a zero sum sends nothing. */
+  stepFrames(frames: number): void;
+  /** Whether anything is waiting to be sent. */
+  pending(): boolean;
   /** Drops anything queued (the console closed). */
   cancel(): void;
 };
 
 /**
  * Coalesces seeks so at most one leaves per window and none over the budget: the first goes at once, later ones are
- * merged while they wait (an absolute target replaces what is queued, a relative step adds to it) and sent when both
- * the window and the budget allow. A seek is never dropped.
+ * merged while they wait and sent when both the window and the budget allow. The queue is first in, first out; a new
+ * seek merges into the last entry when it can (an absolute target replaces everything, a relative step adds to a
+ * relative or absolute entry, frames add to frames) and is appended otherwise, so a frame step after a 1 s step still
+ * lands frame-exact. A seek is never dropped; frames beyond `REPLAY_MAX_STEP_FRAMES` leave as several steps.
  */
 export function createSeekPacer(options: SeekPacerOptions): SeekPacer {
   const window = options.minIntervalMs ?? REPLAY_SEEK_WINDOW_MS;
   let lastSentAt = Number.NEGATIVE_INFINITY;
-  let queued: { position_ms: number } | { delta_ms: number } | null = null;
+  let queue: PacedSeek[] = [];
   let cancelTimer: (() => void) | null = null;
 
   const waitMs = () => Math.max(lastSentAt + window - options.now(), options.waitMs?.() ?? 0);
-  const emit = (seek: { position_ms: number } | { delta_ms: number }) => {
-    if ("delta_ms" in seek && Math.round(seek.delta_ms) === 0) return;
+  const empty = (seek: PacedSeek) => ("delta_ms" in seek && Math.round(seek.delta_ms) === 0) || ("frames" in seek && seek.frames === 0);
+  /** Sends the head (or its first `REPLAY_MAX_STEP_FRAMES`), leaving any remainder at the head. */
+  const emitHead = () => {
+    const head = queue[0];
+    if ("frames" in head && Math.abs(head.frames) > REPLAY_MAX_STEP_FRAMES) {
+      const part = Math.sign(head.frames) * REPLAY_MAX_STEP_FRAMES;
+      queue[0] = { frames: head.frames - part };
+      lastSentAt = options.now();
+      options.send({ frames: part });
+      return;
+    }
+    queue.shift();
     lastSentAt = options.now();
-    options.send("delta_ms" in seek ? { delta_ms: Math.round(seek.delta_ms) } : { position_ms: Math.max(0, Math.round(seek.position_ms)) });
+    options.send("delta_ms" in head ? { delta_ms: Math.round(head.delta_ms) }
+      : "frames" in head ? head : { position_ms: Math.max(0, Math.round(head.position_ms)) });
   };
   const flush = () => {
     cancelTimer = null;
+    while (queue.length > 0 && empty(queue[0])) queue.shift();
+    if (queue.length === 0) return;
     const wait = waitMs();
     if (wait > 0) {
       cancelTimer = options.schedule(flush, wait);
       return;
     }
-    const seek = queued;
-    queued = null;
-    if (seek) emit(seek);
+    emitHead();
+    if (queue.length > 0) cancelTimer = options.schedule(flush, Math.max(0, waitMs()));
   };
-  const submit = (merge: (current: typeof queued) => NonNullable<typeof queued>) => {
-    const wait = waitMs();
-    if (wait <= 0 && queued === null) {
-      emit(merge(null));
-      return;
-    }
-    queued = merge(queued);
-    cancelTimer ??= options.schedule(flush, Math.max(0, wait));
+  const submit = (add: (tail: PacedSeek | undefined) => PacedSeek | null) => {
+    const tail = queue[queue.length - 1];
+    const merged = add(tail);
+    if (merged === null) queue.push(add(undefined)!);
+    else if (tail === undefined) queue.push(merged);
+    else queue[queue.length - 1] = merged;
+    if (empty(queue[queue.length - 1]) && queue.length > 1) queue.pop();
+    if (cancelTimer === null) flush();
   };
   return {
-    seekTo: (positionMs) => submit(() => ({ position_ms: positionMs })),
-    seekBy: (deltaMs) => submit((current) => current === null ? { delta_ms: deltaMs }
-      : "delta_ms" in current ? { delta_ms: current.delta_ms + deltaMs } : { position_ms: current.position_ms + deltaMs }),
+    seekTo(positionMs) {
+      queue = [];
+      submit(() => ({ position_ms: positionMs }));
+    },
+    seekBy: (deltaMs) => submit((tail) => tail === undefined ? { delta_ms: deltaMs }
+      : "delta_ms" in tail ? { delta_ms: tail.delta_ms + deltaMs }
+        : "position_ms" in tail ? { position_ms: tail.position_ms + deltaMs } : null),
+    stepFrames: (frames) => submit((tail) => tail === undefined ? { frames }
+      : "frames" in tail ? { frames: tail.frames + frames } : null),
+    pending: () => queue.some((seek) => !empty(seek)),
     cancel() {
-      queued = null;
+      queue = [];
       cancelTimer?.();
       cancelTimer = null;
     },

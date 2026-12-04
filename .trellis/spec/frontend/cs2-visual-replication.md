@@ -813,8 +813,8 @@ design §12 and task `11-17-demo-replay-bar-fixes` (CS2 behaviour read from the 
   z-index 20 (over the HUD, under chat and menus), fill black 0.5 (read like the killfeed) with a 2 px black shadow,
   0.1 s height transition.
 - HUD lift: like CS2's `hud.css`, the bottom-centre HUD, message zone and progress card move up 50 px over the minimal
-  bar and 86 px over the full one (`#SlgoOverlayRoot[data-replay-bar]`, `--replay-lift` times each canvas's scale);
-  the chat does not move.
+  bar and 86 px over the full one, 130 px with SLGO's zoomed timeline open (`#SlgoOverlayRoot[data-replay-bar]`,
+  `[data-replay-fine]`, `--replay-lift` times each canvas's scale); the chat does not move.
 - Timeline: round bands alternate `#ffffff20` / `#ffffff50` (converted: 0.272 / 0.506), 8 px high, 30 px from the
   top; a 16 px white thumb; the warmup is the darkest band. Above it, 22 px icons for the spectated player's kills
   (crosshair) and deaths (skull); none in the free camera (client.dll: the observer target is null in
@@ -839,9 +839,26 @@ design §12 and task `11-17-demo-replay-bar-fixes` (CS2 behaviour read from the 
 - Speed ticks (#SpeedTicks): bottom-aligned with CS2's own margins (tick 4 px at 3, pause 12 px at -1, arrows 10 px
   at 0), so all their centres sit on one line 5 px above the container's bottom.
 - Keys: CS2's demo bar has no keyboard controls of its own (Shift+F2 cycles it; the rest are the game's spectator
-  binds). SLGO's space / ← → / ↑ ↓ / PageUp PageDown / `.` / Esc act only under control (the control key), which holds
-  the keyboard; otherwise the keyboard belongs to the game (space jumps in SL, the plugin binds the arrows). Esc with
-  nothing else to close gives control back and leaves the bar as it is.
+  binds). SLGO's space / ← → (±10 s) / Shift + ← → (±1 s) / ↑ ↓ / PageUp PageDown / `,` `.` (one frame back /
+  forward, by key position: `event.code` Comma / Period, Shift ignored) / Esc act only under control (the control
+  key), which holds the keyboard; otherwise the keyboard belongs to the game (space jumps in SL, the plugin binds the
+  arrows, and its own 运镜 binds put the previous / next camera key on `,` `.`). Esc with nothing else to close gives
+  control back and leaves the bar as it is. Under control the wheel over the timeline or the zoomed timeline moves
+  ±1 s a notch, with Shift ±1 frame (down / right = later; Windows sends Shift + wheel as horizontal, so the larger
+  axis counts); Shift while dragging the timeline moves a tenth of the pointer's distance.
+- Fine positioning (SLGO, no CS2 counterpart; task `12-03-replay-fine-seek`, layout confirmed by the user 2026-12-04):
+  a magnifier after +10秒 (`#a0a0a0`, white while on) toggles the zoomed timeline (`ReplayFineRuler.tsx` / `.css`,
+  pure logic in `fineSeek.ts`): 44 px over the full bar in the bar's fill and shadow, full width; left the time
+  `mm:ss.fff` (20 px bold Stratum2 Monodigit, white, dashed underline = click to type), previous camera key, one frame
+  back; right one frame forward, next camera key; between them ±5 s around a fixed 2 px white playhead with a 7 px
+  triangle, ticks every 100 ms (6 px), 500 ms (10 px) and 1 s (16 px, labelled `mm:ss` 13 px `#a0a0a0`), the
+  recording's outside darkened, the selected path shot's keys as 10 px diamonds in their key colours (the selected
+  one 12 px, 2 px white outline) over its span strip. Dragging is tape-like (the marks follow the pointer) in whole
+  frames from where it started and snaps to a key within 6 px; a click jumps to the frame under the pointer. The
+  camera panel moves up 44 px (`bottom: 152px`) while it shows. The open state lives in `App` for the session.
+- Typed time: clicking the bar's time value or the ruler's readout opens an input with `mm:ss.fff` selected; Enter
+  seeks (`m:ss`, `m:ss.f`-`m:ss.fff` or plain seconds), Esc or leaving it cancels. A malformed or out-of-range time
+  sends nothing: the field turns its border `#ff4040` and the status line says why for 3 s.
 - Text: Chinese strings from CS2's `CSGO_Demo_*` / `tooltip_demo_*` (step text changed to 10). Labels in Noto Sans SC
   (CJK at 90%, CS2's fallback scale), times and speed in Stratum2 Regular Monodigit, colour `#cccccc` (captures read
   ~`#dadada`, probably capture brightening; not changed).

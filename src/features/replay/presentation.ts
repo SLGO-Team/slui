@@ -95,6 +95,13 @@ export const REPLAY_TEXT = {
     // SLGO's own (in CS2's settings button's place).
     catalog: "录像列表",
     endPlaybackAll: "结束回放（所有观众）",
+    // SLGO's fine positioning (task 12-03-replay-fine-seek).
+    fineTimeline: "放大时间轴（滚轮 ±1 秒，Shift+滚轮 ±1 帧）",
+    typeTime: "点击输入时刻（分:秒.毫秒）",
+    frameBack: "后退一帧（,）",
+    frameForward: "前进一帧（.）",
+    keyPrev: "上一个关键帧",
+    keyNext: "下一个关键帧",
   },
   // SLGO's own status lines (CS2 has none).
   noDemo: "未加载录像",

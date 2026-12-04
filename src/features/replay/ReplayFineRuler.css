@@ -1,0 +1,182 @@
+/* SLGO's zoomed timeline (task 12-03-replay-fine-seek): 44px over the full bar, the bar's fill and translucent whites
+   (sRGB equivalents, see .replay-contents), no text shadow. */
+.replay-fine {
+  display: flex;
+  align-items: stretch;
+  height: 44px;
+  background-color: rgba(0, 0, 0, 0.5);
+  box-shadow: 0 0 2px 0 #000;
+}
+
+.replay-canvas[data-mode="full"]:not([data-passive]) .replay-fine {
+  pointer-events: auto;
+}
+
+.replay-fine__side {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 0 5px;
+}
+
+.replay-fine__side button {
+  font: inherit;
+  color: inherit;
+}
+
+.replay-fine .replay-interactive {
+  width: 36px;
+  height: 32px;
+  margin: 0;
+}
+
+.replay-fine .replay-interactive:disabled {
+  opacity: 0.35;
+}
+
+/* mm:ss.fff, the bar's monodigit face; dashed underline = click to type a time. */
+.replay-fine .replay-fine__time {
+  min-width: 118px;
+  margin-right: 6px;
+  padding: 2px 4px;
+  border: 0;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.438);
+  background: none;
+  color: #fff;
+  font-family: "Stratum2 Replay Monodigit", "Noto Sans Replay", sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  text-align: left;
+  cursor: text;
+}
+
+.replay-fine__track {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  touch-action: none;
+  cursor: ew-resize;
+}
+
+.replay-fine__strip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 0;
+  will-change: transform;
+}
+
+.replay-fine__strip > * {
+  position: absolute;
+  left: var(--x);
+}
+
+/* Outside the recording. */
+.replay-fine__void {
+  top: 0;
+  bottom: 0;
+  width: 4000px;
+  background-color: rgba(0, 0, 0, 0.35);
+}
+
+.replay-fine__void--before {
+  transform: translateX(-100%);
+}
+
+.replay-fine__tick {
+  bottom: 12px;
+  width: 1px;
+  height: 6px;
+  background-color: rgba(255, 255, 255, 0.438);
+}
+
+.replay-fine__tick--half {
+  height: 10px;
+}
+
+.replay-fine__tick--second {
+  height: 16px;
+  background-color: rgba(255, 255, 255, 0.656);
+}
+
+.replay-fine__label {
+  position: absolute;
+  bottom: 14px;
+  left: 4px;
+  color: #a0a0a0;
+  font-family: "Stratum2 Replay Monodigit", "Noto Sans Replay", sans-serif;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* The selected path shot's span (as on the main bar) and its keys, coloured like the panel's. */
+.replay-fine__span {
+  bottom: 3px;
+  width: var(--w);
+  height: 3px;
+  background-color: rgba(255, 255, 255, 0.438);
+}
+
+.replay-fine__key {
+  bottom: 6px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  background-color: var(--key-color, #fff);
+  transform: rotate(45deg);
+}
+
+.replay-fine__key[data-selected] {
+  bottom: 5px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  outline: 2px solid #fff;
+}
+
+.replay-fine__playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background-color: #fff;
+  pointer-events: none;
+}
+
+.replay-fine__playhead::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -5px;
+  border-top: 7px solid #fff;
+  border-right: 6px solid transparent;
+  border-left: 6px solid transparent;
+}
+
+/* The typed-time field over the bar's time value or the ruler's readout. */
+.replay-time-input {
+  width: 118px;
+  padding: 2px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.438);
+  border-radius: 2px;
+  background-color: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font: inherit;
+  font-family: "Stratum2 Replay Monodigit", "Noto Sans Replay", sans-serif;
+  outline: none;
+  user-select: text;
+}
+
+.replay-time-input[aria-invalid="true"] {
+  border-color: #ff4040;
+}
+
+.replay-time__value[data-editable] {
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.438);
+  cursor: text;
+}

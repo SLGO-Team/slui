@@ -7,7 +7,7 @@ import { ROLE_COLORS } from "../../../shared/roleColors.ts";
 import { replayPlayerOrder, type ReplayPlayerGroup } from "../model.ts";
 import {
   cameraAim, cameraCreate, cameraDelete, cameraFollow, cameraFollowOffsets, cameraKeyAdd, cameraKeyClear, cameraKeyCopy, cameraKeyCut, cameraKeyDelete,
-  cameraKeyGoto, cameraKeyInterp, cameraKeySetHere, cameraKeySetNow, cameraKeySpeed, cameraKeyValue, cameraLeaveView, cameraOrbit, cameraPathDisplay,
+  gotoCameraKey, cameraKeyInterp, cameraKeySetHere, cameraKeySetNow, cameraKeySpeed, cameraKeyValue, cameraLeaveView, cameraOrbit, cameraPathDisplay,
   cameraPreview, cameraRename, cameraSelect, cameraThrows, cameraView, type CameraAimChoice,
 } from "./commands.ts";
 import {
@@ -46,6 +46,8 @@ export type ReplayCameraPanelProps = {
    * unchanged but takes no input, and its menus, rename, armed confirmations and unsent number edits are dropped.
    */
   interactive: boolean;
+  /** The bar's zoomed timeline is open: the panel sits above it (task 12-03-replay-fine-seek). */
+  raised?: boolean;
 };
 
 type Menu =
@@ -60,7 +62,7 @@ type MenuState = { menu: Menu; left: number; top?: number; bottom?: number } | n
 
 const speedLabel = (speed: number | null) => speed === null || speed === 0 ? "不变" : `${speed}×`;
 
-export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durationMs, players, povSlot, selectedKeyAtMs, onSelectKey, onCommand, interactive }: ReplayCameraPanelProps) {
+export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durationMs, players, povSlot, selectedKeyAtMs, onSelectKey, onCommand, interactive, raised = false }: ReplayCameraPanelProps) {
   const scale = useOverlayScale();
   const backdrop = useBackdropRef();
   const boxRef = useRef<HTMLElement | null>(null);
@@ -191,9 +193,7 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
     act();
   };
   const gotoKey = (index: number, atMs: number) => {
-    if (!shot) return;
-    onSelectKey(atMs);
-    send(cameraKeyGoto(shot.name, index));
+    if (shot) gotoCameraKey(send, onSelectKey, shot.name, index, atMs);
   };
   const setKeyValue = (index: number, field: ReplayCameraKeyField, value: number) => {
     if (!shot) return;
@@ -212,7 +212,7 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
 
   return <InteractiveContext.Provider value={interactive}><section className="replay-campanel-overlay" aria-label="运镜">
     <div className="replay-campanel-canvas" style={{ "--replay-scale": scale } as CSSProperties}>
-      <section ref={panelRef} className="replay-campanel" data-passive={interactive ? undefined : true}>
+      <section ref={panelRef} className="replay-campanel" data-passive={interactive ? undefined : true} data-raised={raised || undefined}>
         {/* 1. Shot tabs and the camera-view switch */}
         <header className="replay-campanel__tabs">
           <div className="replay-campanel__tab-list" onWheel={(event) => { event.currentTarget.scrollLeft += event.deltaY; }}>

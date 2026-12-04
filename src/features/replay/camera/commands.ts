@@ -27,6 +27,14 @@ export const cameraPathDisplay = (on: boolean) => camera({ action: "path_display
 
 export const cameraKeyAdd = (shot: string, interp: ReplayCameraInterp = "smooth", cut = false) => camera({ action: "key_add", shot, interp, cut });
 export const cameraKeyGoto = (shot: string, index: number) => camera({ action: "key_goto", shot, index });
+/**
+ * Jumping to a key the way a click on the panel's key row does: select it (by time) and `key_goto` it. The bar's
+ * previous / next key buttons use the same function (task 12-03-replay-fine-seek R6).
+ */
+export function gotoCameraKey(send: (command: ReplayCameraCommand) => void, selectKey: (atMs: number) => void, shot: string, index: number, atMs: number): void {
+  selectKey(atMs);
+  send(cameraKeyGoto(shot, index));
+}
 export const cameraKeySetHere = (shot: string, index: number) => camera({ action: "key_set_here", shot, index });
 export const cameraKeySetNow = (shot: string, index: number) => camera({ action: "key_set_now", shot, index });
 export const cameraKeyCopy = (shot: string, index: number) => camera({ action: "key_copy", shot, index });
