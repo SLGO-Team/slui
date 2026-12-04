@@ -115,3 +115,25 @@ SLUI 精细定位（, . 逐帧、Shift+←→ 1 秒、滚轮、Shift 慢拖、±
 ### Status
 
 [OK] **Completed**
+
+
+## Session 91: Replay camera script: protocol and panel
+<!-- trellis-session: v=2 fp=a2a125dbf9a60fac -->
+
+**Date**: 2026-12-04
+**Task**: Replay camera script: protocol and panel
+**Branch**: `feat/replay-camera-script`
+
+### Summary
+
+SLUI 侧回放镜头脚本（SLGO R19）：协议 replay.camera 带 script / directing、command.replay.camera script_* 动作（旧载荷缺省为空 / false）；运镜面板「脚本」页（步骤表、当前步标记、时刻编辑与设为此刻、目标下拉、加一步、预览脚本、按脚本播开关与手动接管提示）；回放栏与放大时间轴切点、吸附与上 / 下步跳转；按脚本播时下一击杀只跳转。对 fake-plugin --replay 联调通过；SLGO 插件与 slgo-backend 在各自分支、合入本地 main。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `6d9cc7c` | feat(replay): camera script — protocol script and directing, script page in the camera panel, cut points on the timelines |
+
+### Status
+
+[OK] **Completed**
