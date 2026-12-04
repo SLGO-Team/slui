@@ -18,8 +18,8 @@
 
 ## Cross-child acceptance
 
-- [ ] 操控回放时能用精细定位把播放进度停到任意一帧，退出操控后界面与位置都保持不变。
-- [ ] 两个 PR 合并后 `npm test`、lint、`build:local` 通过，规范（`cs2-visual-replication` §17、`system-boundaries` 回放与快捷键段）与行为一致。
+- [x] 操控回放时能用精细定位把播放进度停到任意一帧，退出操控后界面与位置都保持不变。
+- [x] 两个 PR 合并后 `npm test`、lint、`build:local` 通过，规范（`cs2-visual-replication` §17、`system-boundaries` 回放与快捷键段）与行为一致。
 
 ## Out of scope
 
