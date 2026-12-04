@@ -15,7 +15,10 @@ import {
   type ReplayCameraKeyField,
   type ReplayCameraPositionKind,
   type ReplayCameraPreset,
+  type ReplayCameraScriptStep,
+  type ReplayCameraScriptTarget,
   type ReplayCameraShot,
+  MAX_REPLAY_CAMERA_SCRIPT_STEPS,
 } from "../../../contracts/index.ts";
 import type { CameraAimChoice } from "./commands.ts";
 
@@ -244,4 +247,65 @@ export function clampField(field: CameraNumberField, value: number): number {
 export function clampOrbitPeriod(value: number): number {
   const magnitude = Math.max(REPLAY_CAMERA_MIN_ORBIT_PERIOD, Math.abs(clampField(ORBIT_FIELDS.period, value)));
   return value < 0 ? -magnitude : magnitude;
+}
+
+// --- The camera script (task 12-04-replay-camera-script) -----------------------------------------------------------
+
+/** The step the plugin puts a script follower on at `positionMs`: the last one at or before it; null before the first. */
+export function scriptCurrentIndex(script: readonly ReplayCameraScriptStep[], positionMs: number): number | null {
+  let current: number | null = null;
+  for (let index = 0; index < script.length && script[index].at_ms <= positionMs; index++) current = index;
+  return current;
+}
+
+export const sameScriptTarget = (a: ReplayCameraScriptTarget, b: ReplayCameraScriptTarget): boolean =>
+  a.kind === b.kind && (a.kind !== "shot" || a.shot === (b as { shot: string }).shot) && (a.kind !== "player" || a.slot === (b as { slot: number }).slot);
+
+/** A stable key for a target (menus, React keys). */
+export const scriptTargetKey = (target: ReplayCameraScriptTarget): string =>
+  target.kind === "shot" ? `shot:${target.shot}` : target.kind === "player" ? `player:${target.slot}` : "free";
+
+export type ScriptStepRow = { index: number; atMs: number; time: string; target: ReplayCameraScriptTarget; current: boolean };
+
+export type ScriptPanelView = {
+  rows: ScriptStepRow[];
+  /** The selected step's index in `script`, or null. */
+  selectedStep: number | null;
+  /** The step playback is on (the one a follower watches), or null before the first. */
+  currentStep: number | null;
+  directing: boolean;
+  /** Another step fits (a step at the current position replaces instead, the plugin decides). */
+  full: boolean;
+};
+
+/** `selectedStepAtMs` is the panel's own selection, kept by time (unique within the script) so a re-sort keeps it. */
+export function selectScriptPanel(camera: Pick<ReplayCamera, "script" | "directing">, positionMs: number, selectedStepAtMs: number | null): ScriptPanelView {
+  const currentStep = scriptCurrentIndex(camera.script, positionMs);
+  const rows = camera.script.map((step, index): ScriptStepRow => ({
+    index, atMs: step.at_ms, time: formatKeyTime(step.at_ms), target: step.target, current: index === currentStep,
+  }));
+  const selectedStep = selectedStepAtMs === null ? null : rows.find((row) => row.atMs === selectedStepAtMs)?.index ?? null;
+  return { rows, selectedStep, currentStep, directing: camera.directing, full: camera.script.length >= MAX_REPLAY_CAMERA_SCRIPT_STEPS };
+}
+
+/** 「加一步」: what the viewer watches now — the shot of camera view, the first-person player, else the free camera. */
+export function scriptAddTarget(viewing: string | null, povSlot: number | null): ReplayCameraScriptTarget {
+  if (viewing !== null) return { kind: "shot", shot: viewing };
+  if (povSlot !== null) return { kind: "player", slot: povSlot };
+  return { kind: "free" };
+}
+
+/** The script's cut points on the bar's timeline (fractions 0-1); null without steps. */
+export function scriptTimelineMarks(script: readonly ReplayCameraScriptStep[], durationMs: number, selectedStep: number | null): { at: number; selected: boolean }[] | null {
+  if (script.length === 0) return null;
+  const duration = Math.max(1, durationMs);
+  return script.map((step, index) => ({ at: Math.min(1, Math.max(0, step.at_ms / duration)), selected: index === selectedStep }));
+}
+
+/** A cut point on the zoomed timeline: a full-height line with a 「序号 · 目标」 chip (a player's name in their colour). */
+export type ScriptFineStep = { atMs: number; number: number; text: string; color: string | null; selected: boolean };
+export function scriptFineSteps(script: readonly ReplayCameraScriptStep[], selectedStep: number | null,
+  describe: (target: ReplayCameraScriptTarget) => { text: string; color: string | null }): ScriptFineStep[] | null {
+  if (script.length === 0) return null;
+  return script.map((step, index) => ({ atMs: step.at_ms, number: index + 1, ...describe(step.target), selected: index === selectedStep }));
 }

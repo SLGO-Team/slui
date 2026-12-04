@@ -1,0 +1,7 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-script-set-time-1",
+  "action": "script_set_time",
+  "index": 2,
+  "at_ms": 65500
+}

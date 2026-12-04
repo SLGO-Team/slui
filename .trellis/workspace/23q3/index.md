@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 90
+- **Total Sessions**: 91
 - **Last Active**: 2026-12-04
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~117 | Active |
+| `journal-2.md` | ~139 | Active |
 | `journal-1.md` | ~1983 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 91 | 2026-12-04 | Replay camera script: protocol and panel | `6d9cc7c` | `feat/replay-camera-script` |
 | 90 | 2026-12-04 | 回放精细定位：逐帧、放大时间轴与协议 step frames | `5457d1c` | `feat/replay-fine-seek` |
 | 89 | 2026-12-03 | 回放操控键：显示与操控分离 | `d93a633` | `feat/replay-input-control` |
 | 88 | 2026-12-03 | 回放运镜面板 | `8e4c0f4` | `feat/replay-camera-panel` |

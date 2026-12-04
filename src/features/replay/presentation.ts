@@ -101,6 +101,8 @@ export const REPLAY_TEXT = {
     frameBack: "后退一帧（,）",
     frameForward: "前进一帧（.）",
     keyPrev: "上一个关键帧",
+    stepPrev: "上一步（镜头脚本）",
+    stepNext: "下一步（镜头脚本）",
     keyNext: "下一个关键帧",
   },
   // SLGO's own status lines (CS2 has none).

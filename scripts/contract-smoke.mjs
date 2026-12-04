@@ -75,6 +75,7 @@ import {
   MAX_REPLAY_CAMERA_SHOTS,
   MAX_REPLAY_CAMERA_KEYS,
   MAX_REPLAY_CAMERA_PATH_POINTS,
+  MAX_REPLAY_CAMERA_SCRIPT_STEPS,
   parseReplayState,
 } from "../src/contracts/index.ts";
 import {
@@ -1490,6 +1491,7 @@ console.log("contract smoke: ok");
       preview_path: Array.from({ length: MAX_REPLAY_CAMERA_PATH_POINTS }, (_, i) => ({ at_ms: i, x: 0, y: 0, z: 0 })),
     };
     c.selected = "s0";
+    c.script = [];
   });
   acceptsCamera("two keys in the same millisecond", (c) => { c.shots[0].keys[1].at_ms = c.shots[0].keys[0].at_ms; });
   acceptsCamera("keys on a follow shot (kept from an earlier path)", (c) => { c.shots[1].keys = structuredClone(camera.shots[0].keys); });
@@ -1498,6 +1500,37 @@ console.log("contract smoke: ok");
     c.shots[3].aim.target = { kind: "object", object: "projectile", serial: 65535 };
   });
   acceptsCamera("viewing a shot", (c) => { c.viewing = "orbit-a"; });
+  // The camera script (README "Replay camera"): strictly increasing times, shot targets name a shot exactly.
+  rejectsCamera("script steps out of order", (c) => { c.script.reverse(); });
+  rejectsCamera("two script steps at the same time", (c) => { c.script[1].at_ms = c.script[0].at_ms; });
+  rejectsCamera("a step on a shot that does not exist", (c) => { c.script[0].target.shot = "cam9"; });
+  rejectsCamera("a step on a shot named in another case", (c) => { c.script[0].target.shot = "CAM1"; });
+  rejectsCamera("a step on slot 255", (c) => { c.script[2].target.slot = 255; });
+  rejectsCamera("an unknown step target", (c) => { c.script[3].target = { kind: "map" }; });
+  rejectsCamera("a free step with a slot", (c) => { c.script[3].target = { kind: "free", slot: 1 }; });
+  rejectsCamera("a fractional step time", (c) => { c.script[0].at_ms = 58000.5; });
+  rejectsCamera("a step without a target", (c) => { delete c.script[0].target; });
+  rejectsCamera("too many script steps", (c) => {
+    c.script = Array.from({ length: MAX_REPLAY_CAMERA_SCRIPT_STEPS + 1 }, (_, i) => ({ at_ms: i, target: { kind: "free" } }));
+  });
+  rejectsCamera("a non-boolean directing", (c) => { c.directing = 1; });
+  rejectsCamera("directing without a recording", (c) => { c.match_id = null; c.shots = []; c.selected = null; c.script = []; c.directing = true; });
+  rejectsCamera("a script while the camera file loads", (c) => { c.loading = true; c.shots = []; c.selected = null; });
+  acceptsCamera("the script limit exactly, directing", (c) => {
+    c.script = Array.from({ length: MAX_REPLAY_CAMERA_SCRIPT_STEPS }, (_, i) => ({ at_ms: i * 10, target: { kind: "player", slot: 2 } }));
+    c.directing = true;
+  });
+  {
+    // An older plugin sends neither field: [] and false.
+    const old = structuredClone(camera);
+    delete old.script;
+    delete old.directing;
+    const parsed = parseReplayCamera(old);
+    assert.equal(parsed.ok, true, "replay.camera without script and directing parses");
+    assert.deepEqual(parsed.ok && [parsed.value.script, parsed.value.directing], [[], false], "missing script and directing default to [] and false");
+    const full = parseReplayCamera(structuredClone(camera));
+    assert.equal(full.ok && full.value.script.length, 4, "the example's script survives parsing");
+  }
   assert.equal(isReplayCameraName("cam_1-B"), true);
   for (const name of ["", "all", "HERE", "now", "a b", "镜头"]) assert.equal(isReplayCameraName(name), false, `camera name ${JSON.stringify(name)}`);
 
@@ -1564,6 +1597,28 @@ console.log("contract smoke: ok");
   assert.equal(cam({ action: "aim", shot: "cam1", aim: "here", slot: 1 }), false, "aim here takes no slot");
   assert.equal(cam({ action: "path_display", on: false }), true);
   assert.equal(cam({ action: "path_display", on: false, shot: "cam1" }), false, "path_display is not per shot");
+  assert.equal(cam({ action: "script_add", target: { kind: "shot", shot: "cam1" } }), true);
+  assert.equal(cam({ action: "script_add", target: { kind: "player", slot: 3 } }), true);
+  assert.equal(cam({ action: "script_add", target: { kind: "free" } }), true);
+  assert.equal(cam({ action: "script_add" }), false, "script_add needs a target");
+  assert.equal(cam({ action: "script_add", target: { kind: "shot", shot: "now" } }), false, "a reserved shot name");
+  assert.equal(cam({ action: "script_add", target: { kind: "free" }, shot: "cam1" }), false, "script actions name no shot");
+  for (const action of ["script_set_now", "script_delete"]) {
+    assert.equal(cam({ action, index: 0 }), true, `${action} takes an index`);
+    assert.equal(cam({ action }), false, `${action} needs an index`);
+    assert.equal(cam({ action, index: MAX_REPLAY_CAMERA_SCRIPT_STEPS }), false, `${action}: an index past the step limit`);
+  }
+  assert.equal(cam({ action: "script_set_time", index: 1, at_ms: 62000 }), true);
+  assert.equal(cam({ action: "script_set_time", index: 1, at_ms: -1 }), false, "a negative step time");
+  assert.equal(cam({ action: "script_set_time", index: 1 }), false, "script_set_time needs at_ms");
+  assert.equal(cam({ action: "script_set_target", index: 1, target: { kind: "free" } }), true);
+  assert.equal(cam({ action: "script_set_target", index: 1, target: { kind: "player" } }), false, "a player target needs a slot");
+  for (const action of ["script_clear", "script_preview"]) {
+    assert.equal(cam({ action }), true, `${action} takes nothing`);
+    assert.equal(cam({ action, index: 0 }), false, `${action} takes no index`);
+  }
+  assert.equal(cam({ action: "script_direct", on: true }), true);
+  assert.equal(cam({ action: "script_direct" }), false, "script_direct needs on");
   assert.equal(cam({ action: "play" }), false, "a playback action is not a camera action");
   assert.equal(parseCommand({ kind: "command.replay.control", command_id: "c-1", action: "key_add" }).ok, false, "a camera action is not a playback action");
 

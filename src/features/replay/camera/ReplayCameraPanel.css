@@ -637,3 +637,97 @@
   background-color: rgba(255, 255, 255, 0.175);
   font-weight: 700;
 }
+
+/* --- The camera script page (task 12-04-replay-camera-script; layout confirmed 2026-12-04) ------------------ */
+/* 脚本: the first tab, fixed left of the shot tabs (they scroll, it stays). */
+.replay-campanel__tab--script {
+  border-right: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.replay-campanel__icon--film {
+  width: 15px;
+  height: 15px;
+  mask-image: url("/assets/replay/film.svg");
+}
+
+.replay-campanel__icon--small {
+  width: 18px;
+  height: 12px;
+}
+
+.replay-campanel__section--script {
+  margin-top: 6px;
+  border-top: 0;
+}
+
+/* The step playback is on: a white bar at the left and a play mark at the end. */
+.replay-campanel__script-row[data-current] {
+  box-shadow: inset 2px 0 0 #fff;
+}
+
+.replay-campanel__script-target {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.replay-campanel__script-pov {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+}
+
+.replay-campanel__script-now {
+  flex: none;
+  width: 9px;
+  height: 10px;
+  background-color: #fff;
+  mask: url("/assets/replay/play.svg") center / contain no-repeat;
+}
+
+.replay-campanel__script-line {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.replay-campanel__script-line .replay-campanel__field {
+  flex: none;
+  width: 118px;
+}
+
+.replay-campanel__script-target-field {
+  margin-top: 8px;
+}
+
+.replay-campanel__script-target-field .replay-campanel__select {
+  flex: none;
+  width: 100%;
+}
+
+.replay-campanel__button--small {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.replay-campanel__plus {
+  font-size: 18px;
+  line-height: 1;
+}
+
+/* The target menu's groups: 镜头 / 第一视角 / 自由视角. */
+.replay-campanel-menu__title {
+  padding: 6px 12px 2px;
+  color: #9a9a9a;
+  font-size: 12px;
+}
+
+.replay-campanel-menu__separator {
+  height: 1px;
+  margin: 4px 0;
+  background-color: rgba(255, 255, 255, 0.16);
+}

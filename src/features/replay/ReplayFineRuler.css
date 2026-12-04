@@ -180,3 +180,32 @@
   border-bottom: 1px dashed rgba(255, 255, 255, 0.438);
   cursor: text;
 }
+
+/* The camera script's cut points (task 12-04-replay-camera-script): a full-height white line and a 「序号 · 目标」 chip in
+   the free strip above the ticks; the selected step is drawn wider. */
+.replay-fine__step {
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background-color: #fff;
+}
+
+.replay-fine__step[data-selected] {
+  width: 4px;
+  margin-left: -2px;
+}
+
+.replay-fine__step-chip {
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  padding: 0 5px;
+  border-radius: 2px;
+  background-color: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-family: "Noto Sans Replay", sans-serif;
+  font-size: 12px;
+  line-height: 15px;
+  white-space: nowrap;
+}

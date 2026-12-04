@@ -28,15 +28,17 @@ import { winPanelRosterFromHud } from "./features/winpanel/presentation";
 import { TeamSelect } from "./features/teamselect/TeamSelect";
 import { selectTeamSelect } from "./features/teamselect/presentation";
 import { useTeamSelectFeature } from "./features/teamselect/useTeamSelectFeature";
-import { INITIAL_REPLAY_BAR, REPLAY_TOO_FAST_TEXT, replayBarStep, replayLineAgeMs, replayPlayerRows, selectReplayMode, type ReplayBarInput, type ReplayBarState } from "./features/replay/model";
+import { INITIAL_REPLAY_BAR, REPLAY_TOO_FAST_TEXT, replayBarStep, replayLineAgeMs, replayPlaybackOf, replayPlayerRows, replayPositionAt, selectReplayMode, type ReplayBarInput, type ReplayBarState } from "./features/replay/model";
 import { useReplayFeature } from "./features/replay/useReplayFeature";
 import { useReplayHighlights } from "./features/replay/useReplayHighlights";
-import { catalogQuery, replayCatalog, replayCommandLabel, replayLoad, replayPin, replayUnpin } from "./features/replay/commands";
+import { catalogQuery, replayCatalog, replayCommandLabel, replayControl, replayLoad, replayPin, replayUnpin } from "./features/replay/commands";
 import type { ReplayCatalogFilters } from "./features/replay/model";
 import { ReplayController, ReplayHighlightFade } from "./features/replay/ReplayController";
 import { ReplayCatalogPanel } from "./features/replay/ReplayCatalogPanel";
-import { ReplayCameraPanel } from "./features/replay/camera/ReplayCameraPanel";
-import { cameraFineKeys, cameraRadarPath, cameraTimelineMarks, selectCameraPanel } from "./features/replay/camera/model";
+import { ReplayCameraPanel, type CameraPanelPage } from "./features/replay/camera/ReplayCameraPanel";
+import { cameraFineKeys, cameraRadarPath, cameraTimelineMarks, scriptFineSteps, scriptTimelineMarks, selectCameraPanel } from "./features/replay/camera/model";
+import { ROLE_COLORS } from "./shared/roleColors";
+import type { ReplayCameraScriptTarget } from "./contracts";
 import { gotoCameraKey } from "./features/replay/camera/commands";
 import { HudTimeContext, wallDelayUntil } from "./shared/hudTime";
 import { createOverlayWindowController, type SlgoConnection } from "./platform";
@@ -1039,10 +1041,24 @@ function App({ harness }: AppProps) {
   useEffect(() => setCameraKeyAtMs(null), [cameraMatchId]);
   const cameraView = useMemo(() => cameraPanelShown && replayCamera ? selectCameraPanel(replayCamera, cameraKeyAtMs) : null,
     [cameraKeyAtMs, cameraPanelShown, replayCamera]);
-  const cameraMarks = useMemo(() => cameraView && replayDemo ? cameraTimelineMarks(cameraView.shot, replayDemo.duration_ms, cameraView.selectedKey) : null,
-    [cameraView, replayDemo]);
+  // The camera script page (task 12-04-replay-camera-script): its cut points mark both timelines while the panel is open;
+  // the selected shot's keys only on the shot page.
+  const [cameraPage, setCameraPage] = useState<CameraPanelPage>("shot");
+  const [cameraStepAtMs, setCameraStepAtMs] = useState<number | null>(null);
+  useEffect(() => setCameraStepAtMs(null), [cameraMatchId]);
+  const onScriptPage = cameraPage === "script";
+  const cameraMarks = useMemo(() => cameraView && replayDemo && !onScriptPage ? cameraTimelineMarks(cameraView.shot, replayDemo.duration_ms, cameraView.selectedKey) : null,
+    [cameraView, onScriptPage, replayDemo]);
   const cameraPath = useMemo(() => cameraView ? cameraRadarPath(cameraView.shot, cameraView.selectedKey) : null, [cameraView]);
-  const cameraKeys = useMemo(() => cameraView ? cameraFineKeys(cameraView.shot, cameraView.selectedKey) : null, [cameraView]);
+  const cameraKeys = useMemo(() => cameraView && !onScriptPage ? cameraFineKeys(cameraView.shot, cameraView.selectedKey) : null, [cameraView, onScriptPage]);
+  const cameraScript = cameraPanelShown && replayCamera ? replayCamera.script : null;
+  const selectedStepIndex = useMemo(() => {
+    if (!cameraScript || cameraStepAtMs === null) return null;
+    const index = cameraScript.findIndex((step) => step.at_ms === cameraStepAtMs);
+    return index < 0 ? null : index;
+  }, [cameraScript, cameraStepAtMs]);
+  const scriptMarks = useMemo(() => cameraScript && replayDemo ? scriptTimelineMarks(cameraScript, replayDemo.duration_ms, selectedStepIndex) : null,
+    [cameraScript, replayDemo, selectedStepIndex]);
   // The zoomed timeline over the full bar (task 12-03-replay-fine-seek): kept for the session, the panel sits above it.
   const [replayFineOpen, setReplayFineOpen] = useState(false);
   const toggleReplayFine = useCallback(() => setReplayFineOpen((open) => !open), []);
@@ -1050,6 +1066,27 @@ function App({ harness }: AppProps) {
   const cameraPlayers = useMemo(() => cameraPanelShown && replayDemo ? replayPlayerRows(replayDemo, hud, replayPovSlot) : [],
     [cameraPanelShown, hud, replayDemo, replayPovSlot]);
   const handleCameraCommand = useCallback((command: ReplayCommand) => handleReplayCommand(command), [handleReplayCommand]);
+  const describeScriptTarget = useCallback((target: ReplayCameraScriptTarget) => {
+    if (target.kind === "shot") return { text: target.shot, color: null };
+    if (target.kind === "free") return { text: "自由", color: null };
+    for (const group of cameraPlayers) {
+      const row = group.rows.find((candidate) => candidate.slot === target.slot);
+      if (row) return { text: row.name, color: group.role ? ROLE_COLORS[group.role] : null };
+    }
+    return { text: `#${target.slot}`, color: null };
+  }, [cameraPlayers]);
+  const scriptSteps = useMemo(() => cameraScript ? scriptFineSteps(cameraScript, selectedStepIndex, describeScriptTarget) : null,
+    [cameraScript, describeScriptTarget, selectedStepIndex]);
+  // A step row click and the zoomed timeline's previous / next on the script page: select it, pause there.
+  const gotoScriptStep = useCallback((index: number) => {
+    const step = cameraScript?.[index];
+    if (!step) return;
+    setCameraStepAtMs(step.at_ms);
+    handleCameraCommand(replayControl({ action: "pause" }));
+    handleCameraCommand(replayControl({ action: "seek", position_ms: step.at_ms }));
+  }, [cameraScript, handleCameraCommand]);
+  const replayPositionMs = useCallback(() => replayPositionAt(replayFeature.state, Date.now())?.positionMs ?? 0, [replayFeature.state]);
+  const replayPlaying = replayPlaybackOf(replayFeature.state)?.playing ?? false;
   const cameraShotName = cameraView?.shot?.name ?? null;
   const gotoBarCameraKey = useCallback((index: number) => {
     const key = cameraKeys?.[index];
@@ -1142,12 +1179,15 @@ function App({ harness }: AppProps) {
           <ReplayController mode={replayBarMode} interactive={replayControlShown} replay={replayFeature.state} hud={hud} catalogOpen={replayCatalogShown}
             highlights={replayHighlights} commandWaitMs={replayCommandWaitMs} onCommand={handleReplayCommand} onToggleCatalog={toggleReplayCatalog} onRelease={releaseReplayEscape}
             idleHint={replayIdleHint} cameraMarks={cameraMarks} cameraKeys={cameraKeys} onGotoCameraKey={gotoBarCameraKey}
-            fineOpen={replayFineOpen} onToggleFine={toggleReplayFine} />
+            fineOpen={replayFineOpen} onToggleFine={toggleReplayFine}
+            scriptMarks={scriptMarks} scriptSteps={scriptSteps} scriptPage={cameraPanelShown && onScriptPage} onGotoScriptStep={gotoScriptStep}
+            directing={replayCamera?.directing ?? false} />
         ) : null}
         {cameraPanelShown && replayCamera && replayDemo ? (
           <ReplayCameraPanel camera={replayCamera} durationMs={replayDemo.duration_ms} players={cameraPlayers} povSlot={replayPovSlot}
             selectedKeyAtMs={cameraKeyAtMs} onSelectKey={setCameraKeyAtMs} onCommand={handleCameraCommand} interactive={replayControlShown}
-            raised={replayFineShown} />
+            raised={replayFineShown} page={cameraPage} onPage={setCameraPage} selectedStepAtMs={cameraStepAtMs} onSelectStep={setCameraStepAtMs}
+            positionMs={replayPositionMs} playing={replayPlaying} />
         ) : null}
         {replayCatalogShown ? (
           <ReplayCatalogPanel catalog={replayCatalogState} pending={replayFeature.state.pending}

@@ -1,19 +1,23 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import type { ReplayCamera, ReplayCameraInterp, ReplayCameraKeyField, ReplayCameraPositionKind, ReplayCameraShot, ReplayCommand, Role } from "../../../contracts";
+import type { ReplayCamera, ReplayCameraInterp, ReplayCameraKeyField, ReplayCameraPositionKind, ReplayCameraScriptTarget, ReplayCameraShot, ReplayCommand,
+  Role } from "../../../contracts";
 import { useBackdropRef } from "../../../platform/backdrop.ts";
 import { useOverlayScale } from "../../../shared/overlay.ts";
 import { ROLE_COLORS } from "../../../shared/roleColors.ts";
+import { REPLAY_FRAME_MS, replayControl } from "../commands.ts";
 import { replayPlayerOrder, type ReplayPlayerGroup } from "../model.ts";
 import {
   cameraAim, cameraCreate, cameraDelete, cameraFollow, cameraFollowOffsets, cameraKeyAdd, cameraKeyClear, cameraKeyCopy, cameraKeyCut, cameraKeyDelete,
   gotoCameraKey, cameraKeyInterp, cameraKeySetHere, cameraKeySetNow, cameraKeySpeed, cameraKeyValue, cameraLeaveView, cameraOrbit, cameraPathDisplay,
-  cameraPreview, cameraRename, cameraSelect, cameraThrows, cameraView, type CameraAimChoice,
+  cameraPreview, cameraRename, cameraScriptAdd, cameraScriptClear, cameraScriptDelete, cameraScriptDirect, cameraScriptPreview, cameraScriptSetNow,
+  cameraScriptSetTarget, cameraScriptSetTime, cameraSelect, cameraThrows, cameraView, type CameraAimChoice,
 } from "./commands.ts";
 import {
   CAMERA_AIM_LABELS, CAMERA_INTERP_LABELS, CAMERA_KIND_LABELS, CAMERA_KINDS, CAMERA_PRESET_LABELS, CAMERA_SPEEDS, cameraAimLabel, cameraAimOptions,
   cameraAimValue, cameraTargetSlot, clampField, clampOrbitPeriod, FOLLOW_PRESETS, formatKeyTime, FREE_CAMERA_AIMS, KEY_FIELDS, MOUNT_PRESETS, OFFSET_FIELD,
-  ORBIT_FIELDS, parseKeyTime, PITCH_FIELD, selectCameraPanel, shotUsesTarget, validateShotName, type CameraNumberField,
+  ORBIT_FIELDS, parseKeyTime, PITCH_FIELD, sameScriptTarget, scriptAddTarget, scriptTargetKey, selectCameraPanel, selectScriptPanel, shotUsesTarget,
+  validateShotName, type CameraNumberField,
 } from "./model.ts";
 import "./ReplayCameraPanel.css";
 
@@ -28,6 +32,14 @@ const CONFIRM_MS = 3000;
 const DRAG_THRESHOLD = 3;
 /** A committed number shows its new value until the next replay.camera, or this long (a refusal changes nothing). */
 const DRAFT_HOLD_MS = 3000;
+/** The script page redraws the current step this often while playing. */
+const SCRIPT_TICK_MS = 100;
+/** A script step's time: dragged a recorded frame per design pixel, typed as mm:ss.fff. */
+const STEP_TIME_FIELD: CameraNumberField = { label: "时刻", step: REPLAY_FRAME_MS, digits: 0, min: 0, max: Number.MAX_SAFE_INTEGER };
+const STOPPED_TEXT = "脚本已停：你手动切了视角。打开「按脚本播」重新接管";
+
+/** Which page the panel shows: the selected shot, or the camera script (task 12-04-replay-camera-script). */
+export type CameraPanelPage = "shot" | "script";
 /** Whether the panel holds the mouse and keyboard (the replay control key); the number fields drop their edits without. */
 const InteractiveContext = createContext(true);
 
@@ -48,6 +60,15 @@ export type ReplayCameraPanelProps = {
   interactive: boolean;
   /** The bar's zoomed timeline is open: the panel sits above it (task 12-03-replay-fine-seek). */
   raised?: boolean;
+  /** The page shown (App keeps it: the timeline marks the script's cut points on the script page). */
+  page: CameraPanelPage;
+  onPage(page: CameraPanelPage): void;
+  /** The script page's selected step, by time (App keeps it so the timelines mark it too). */
+  selectedStepAtMs: number | null;
+  onSelectStep(atMs: number | null): void;
+  /** Where playback is now (the current step), and whether it runs (the page then redraws it). */
+  positionMs(): number;
+  playing: boolean;
 };
 
 type Menu =
@@ -57,12 +78,15 @@ type Menu =
   | { kind: "player" }
   | { kind: "row"; index: number }
   | { kind: "key-speed"; index: number }
-  | { kind: "throw-speed" };
+  | { kind: "throw-speed" }
+  | { kind: "step-row"; index: number }
+  | { kind: "step-target"; index: number | null };
 type MenuState = { menu: Menu; left: number; top?: number; bottom?: number } | null;
 
 const speedLabel = (speed: number | null) => speed === null || speed === 0 ? "不变" : `${speed}×`;
 
-export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durationMs, players, povSlot, selectedKeyAtMs, onSelectKey, onCommand, interactive, raised = false }: ReplayCameraPanelProps) {
+export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durationMs, players, povSlot, selectedKeyAtMs, onSelectKey, onCommand, interactive,
+  raised = false, page, onPage, selectedStepAtMs, onSelectStep, positionMs, playing }: ReplayCameraPanelProps) {
   const scale = useOverlayScale();
   const backdrop = useBackdropRef();
   const boxRef = useRef<HTMLElement | null>(null);
@@ -156,6 +180,46 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
     lastShot.current = shotName;
   }, [onSelectKey, shotName]);
 
+  // --- The camera script ------------------------------------------------------------------------------------------
+  const scripting = page === "script";
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!scripting || !playing) return undefined;
+    const timer = window.setInterval(() => setTick((tick) => tick + 1), SCRIPT_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [playing, scripting]);
+  const script = selectScriptPanel(camera, positionMs(), selectedStepAtMs);
+  const selectedStep = script.selectedStep === null ? null : script.rows[script.selectedStep];
+  // The plugin stops the script when the viewer picks a view of their own: say so until they switch it back on.
+  const [stopped, setStopped] = useState(false);
+  const directingRef = useRef(camera.directing);
+  const switchingOffRef = useRef(false);
+  useEffect(() => {
+    if (directingRef.current && !camera.directing && !switchingOffRef.current) setStopped(true);
+    if (camera.directing) setStopped(false);
+    if (!camera.directing) switchingOffRef.current = false;
+    directingRef.current = camera.directing;
+  }, [camera.directing]);
+  const toggleDirecting = () => {
+    switchingOffRef.current = camera.directing;
+    setStopped(false);
+    send(cameraScriptDirect(!camera.directing));
+  };
+  const gotoStep = (atMs: number) => {
+    onSelectStep(atMs);
+    setMenu(null);
+    onCommand(replayControl({ action: "pause" }));
+    onCommand(replayControl({ action: "seek", position_ms: atMs }));
+  };
+  const targetText = (target: ReplayCameraScriptTarget) => target.kind === "shot" ? target.shot : target.kind === "player" ? nameOf(target.slot) : "自由视角";
+  const renderTarget = (target: ReplayCameraScriptTarget) => target.kind === "shot"
+    ? <><span className="replay-campanel__icon replay-campanel__icon--video replay-campanel__icon--small" aria-hidden="true" /><span>{target.shot}</span></>
+    : target.kind === "player"
+      ? <><span style={nameStyle(roleOf.get(target.slot) ?? null)}>{nameOf(target.slot)}</span><span className="replay-campanel__script-pov">第一视角</span></>
+      : <span>自由视角</span>;
+  const addStepTarget = scriptAddTarget(camera.viewing, povSlot);
+  const scriptStatus = view.status ?? hint ?? (stopped ? STOPPED_TEXT : null);
+
   // --- Actions --------------------------------------------------------------------------------------------------
   const switchKind = (kind: ReplayCameraPositionKind) => {
     if (!shot || shot.position.kind === kind || kind === "path" || targetSlot === null) return;
@@ -215,6 +279,10 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
       <section ref={panelRef} className="replay-campanel" data-passive={interactive ? undefined : true} data-raised={raised || undefined}>
         {/* 1. Shot tabs and the camera-view switch */}
         <header className="replay-campanel__tabs">
+          <button type="button" className="replay-campanel__tab replay-campanel__tab--script" data-selected={scripting || undefined} disabled={view.loading}
+            onClick={() => onPage("script")}>
+            <span className="replay-campanel__icon replay-campanel__icon--film" aria-hidden="true" />脚本
+          </button>
           <div className="replay-campanel__tab-list" onWheel={(event) => { event.currentTarget.scrollLeft += event.deltaY; }}>
             {view.tabs.map((tab) => renaming === tab.name
               ? <input key={tab.name} className="replay-campanel__rename" defaultValue={tab.name} maxLength={16} autoFocus
@@ -223,9 +291,12 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
                   if (event.key === "Enter") event.currentTarget.blur();
                   if (event.key === "Escape") { event.stopPropagation(); event.preventDefault(); cancelRename(); }
                 }} />
-              : <button key={tab.name} type="button" className="replay-campanel__tab" data-selected={tab.selected || undefined} data-menu-anchor
+              : <button key={tab.name} type="button" className="replay-campanel__tab" data-selected={(!scripting && tab.selected) || undefined} data-menu-anchor
                 disabled={view.loading} title={tab.viewing ? "正在通过此镜头观看" : undefined}
-                onClick={() => !tab.selected && send(cameraSelect(tab.name))}
+                onClick={() => {
+                  onPage("shot");
+                  if (!tab.selected) send(cameraSelect(tab.name));
+                }}
                 onDoubleClick={() => startRename(tab.name)}
                 onContextMenu={(event) => { event.preventDefault(); openMenu({ kind: "tab", shot: tab.name }, event.currentTarget); }}>
                 {tab.viewing ? <span className="replay-campanel__icon replay-campanel__icon--video" aria-hidden="true" /> : null}
@@ -234,16 +305,83 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
           </div>
           <button type="button" className="replay-campanel__tab replay-campanel__tab--add" aria-label="新建镜头" data-menu-anchor disabled={!view.canCreate}
             onClick={(event) => openMenu({ kind: "create" }, event.currentTarget)}>＋</button>
-          <button type="button" className="replay-campanel__switch-row" disabled={!editable} onClick={toggleView}
-            aria-pressed={view.viewingSelected}>
-            <span className="replay-campanel__icon replay-campanel__icon--video" aria-hidden="true" />
-            镜头视角
-            <Switch on={view.viewingSelected} />
-          </button>
+          {scripting
+            ? <button type="button" className="replay-campanel__switch-row" disabled={view.loading || (!camera.directing && script.rows.length === 0)}
+              onClick={toggleDirecting} aria-pressed={camera.directing} title={script.rows.length === 0 ? "脚本是空的" : undefined}>
+              按脚本播
+              <Switch on={camera.directing} />
+            </button>
+            : <button type="button" className="replay-campanel__switch-row" disabled={!editable} onClick={toggleView}
+              aria-pressed={view.viewingSelected}>
+              <span className="replay-campanel__icon replay-campanel__icon--video" aria-hidden="true" />
+              镜头视角
+              <Switch on={view.viewingSelected} />
+            </button>}
         </header>
-        {view.status || hint ? <div className="replay-campanel__status" role="status">{hint ?? view.status}</div> : null}
+        {scripting
+          ? scriptStatus ? <div className="replay-campanel__status" role="status">{scriptStatus}</div> : null
+          : view.status || hint ? <div className="replay-campanel__status" role="status">{hint ?? view.status}</div> : null}
 
-        {shot === null ? <div className="replay-campanel__empty">{view.loading ? "正在读取镜头…" : view.tabs.length === 0 ? "还没有镜头：点 ＋ 新建" : "点上方标签选择镜头"}</div> : <>
+        {scripting ? <>
+          {/* The camera script: steps, the selected step, add / preview */}
+          <div className="replay-campanel__section replay-campanel__section--script">
+            <span>步骤 {script.rows.length} / 64</span>
+            <span className="replay-campanel__spacer" />
+            <button type="button" className="replay-campanel__link" disabled={view.loading || script.rows.length === 0} data-armed={armed === "script-clear" || undefined}
+              onClick={() => confirm("script-clear", () => send(cameraScriptClear()))}>{armed === "script-clear" ? "确认清空？" : "清空"}</button>
+          </div>
+          <div className="replay-campanel__keys" role="listbox" aria-label="脚本步骤">
+            {script.rows.length === 0 ? <div className="replay-campanel__keys-empty">把画面停在要切换的时刻，点「加一步」：目标取你此刻看的镜头 / 玩家 / 自由视角</div> : null}
+            {script.rows.map((row) => <div key={row.atMs} role="option" aria-selected={row.index === script.selectedStep}
+              className="replay-campanel__key replay-campanel__script-row" data-selected={row.index === script.selectedStep || undefined} data-current={row.current || undefined}
+              onClick={() => !view.loading && gotoStep(row.atMs)}>
+              <span className="replay-campanel__key-number">{row.index + 1}</span>
+              <span className="replay-campanel__key-time">{row.time}</span>
+              <span className="replay-campanel__script-target">{renderTarget(row.target)}</span>
+              {row.current ? <span className="replay-campanel__script-now" aria-label="当前步" /> : null}
+              <button type="button" className="replay-campanel__more" aria-label="步骤菜单" disabled={view.loading} data-menu-anchor
+                onClick={(event) => { event.stopPropagation(); onSelectStep(row.atMs); openMenu({ kind: "step-row", index: row.index }, event.currentTarget); }}>
+                <span className="replay-campanel__dots" aria-hidden="true" />
+              </button>
+            </div>)}
+          </div>
+          <div className="replay-campanel__editor" data-empty={selectedStep === null || undefined}>
+            {selectedStep === null ? <div className="replay-campanel__editor-empty">单击步骤跳转并编辑</div> : <>
+              <div className="replay-campanel__editor-title">步骤 {selectedStep.index + 1}</div>
+              <div className="replay-campanel__script-line">
+                <NumberField field={{ ...STEP_TIME_FIELD, max: durationMs }} value={selectedStep.atMs} revision={camera} disabled={view.loading}
+                  format={formatKeyTime} parse={parseKeyTime}
+                  onCommit={(value) => {
+                    const atMs = Math.min(durationMs, Math.max(0, Math.round(value)));
+                    onSelectStep(atMs);
+                    send(cameraScriptSetTime(selectedStep.index, atMs));
+                  }} />
+                <button type="button" className="replay-campanel__button replay-campanel__button--small" disabled={view.loading}
+                  title="移到画面此刻（逐帧或输入时刻后对齐）"
+                  onClick={() => { onSelectStep(Math.round(positionMs())); send(cameraScriptSetNow(selectedStep.index)); }}>设为此刻</button>
+              </div>
+              <div className="replay-campanel__field replay-campanel__script-target-field">
+                <span className="replay-campanel__field-label">目标</span>
+                <button type="button" className="replay-campanel__select" disabled={view.loading} data-menu-anchor
+                  onClick={(event) => openMenu({ kind: "step-target", index: selectedStep.index }, event.currentTarget)}>
+                  <span className="replay-campanel__script-target">{renderTarget(selectedStep.target)}</span>
+                  <span className="replay-campanel__chevron" aria-hidden="true" />
+                </button>
+              </div>
+            </>}
+          </div>
+          <footer className="replay-campanel__footer">
+            <button type="button" className="replay-campanel__button replay-campanel__button--primary" disabled={view.loading || script.full}
+              title={script.full ? "脚本最多 64 步" : `此刻切到：${targetText(addStepTarget)}`}
+              onClick={() => { onSelectStep(Math.round(positionMs())); send(cameraScriptAdd(addStepTarget)); }}>
+              <span className="replay-campanel__plus" aria-hidden="true">＋</span>加一步
+            </button>
+            <button type="button" className="replay-campanel__button" disabled={view.loading || script.rows.length === 0} onClick={() => send(cameraScriptPreview())}>
+              <span className="replay-campanel__icon replay-campanel__icon--play" aria-hidden="true" />预览脚本
+            </button>
+            <span className="replay-campanel__spacer" />
+          </footer>
+        </> : shot === null ? <div className="replay-campanel__empty">{view.loading ? "正在读取镜头…" : view.tabs.length === 0 ? "还没有镜头：点 ＋ 新建" : "点上方标签选择镜头"}</div> : <>
           {/* 2. Shot settings */}
           <div className="replay-campanel__rows">
             <Row label="类型">
@@ -412,6 +550,30 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
         const current = shot.keys[open.index]?.speed ?? null;
         return [null, ...CAMERA_SPEEDS].map((speed) => entry(speedLabel(speed), () => send(cameraKeySpeed(shot.name, open.index, speed)),
           { key: String(speed), on: speed === current }));
+      }
+      case "step-row": {
+        const step = camera.script[open.index];
+        if (!step) return null;
+        return [
+          entry("设为此刻", () => { onSelectStep(Math.round(positionMs())); send(cameraScriptSetNow(open.index)); }),
+          entry("删除", () => { onSelectStep(null); send(cameraScriptDelete(open.index)); }),
+        ];
+      }
+      case "step-target": {
+        const index = open.index;
+        const current = index === null ? null : camera.script[index]?.target ?? null;
+        const choose = (target: ReplayCameraScriptTarget) => index !== null && send(cameraScriptSetTarget(index, target));
+        const option = (target: ReplayCameraScriptTarget, label: string, style?: CSSProperties) =>
+          entry(label, () => choose(target), { key: scriptTargetKey(target), on: current !== null && sameScriptTarget(current, target), style });
+        return [
+          <div key="shots" className="replay-campanel-menu__title">镜头</div>,
+          ...camera.shots.map((candidate) => option({ kind: "shot", shot: candidate.name }, candidate.name)),
+          <div key="sep-1" className="replay-campanel-menu__separator" />,
+          <div key="players" className="replay-campanel-menu__title">第一视角</div>,
+          ...order.map((row) => option({ kind: "player", slot: row.slot }, row.name, nameStyle(roleOf.get(row.slot) ?? null))),
+          <div key="sep-2" className="replay-campanel-menu__separator" />,
+          option({ kind: "free" }, "自由视角"),
+        ];
       }
       case "throw-speed": {
         if (!shot || !following) return null;

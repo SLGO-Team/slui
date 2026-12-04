@@ -29,7 +29,7 @@ import {
   type ReplayPlayerRow,
 } from "./model.ts";
 import type { ReplayHighlights } from "./useReplayHighlights.ts";
-import type { CameraTimelineMarks } from "./camera/model.ts";
+import type { CameraTimelineMarks, ScriptFineStep } from "./camera/model.ts";
 import { formatDemoTime, formatSpeedLabel, REPLAY_SPEED_STOP_NORMAL, REPLAY_SPEED_STOPS, REPLAY_TEXT, speedStopFor } from "./presentation.ts";
 import "./ReplayController.css";
 
@@ -68,6 +68,16 @@ export type ReplayControllerProps = {
   /** The zoomed timeline over the full bar (task 12-03-replay-fine-seek), toggled by the bar's magnifier. */
   fineOpen?: boolean;
   onToggleFine?(): void;
+  /** The camera script's cut points on the band row (task 12-04-replay-camera-script), fractions 0-1. */
+  scriptMarks?: readonly { at: number; selected: boolean }[] | null;
+  /** The same cut points in time with their chips (the zoomed timeline). */
+  scriptSteps?: readonly ScriptFineStep[] | null;
+  /** The camera panel shows the script: the zoomed timeline's previous / next buttons step through its cut points. */
+  scriptPage?: boolean;
+  /** Jumps to script step `index` like a click on the panel's step row. */
+  onGotoScriptStep?(index: number): void;
+  /** The viewer follows the camera script: the next-kill jump seeks only and leaves the point of view to the script. */
+  directing?: boolean;
 };
 
 const STEP_SECONDS = REPLAY_STEP_MS / 1_000;
@@ -91,7 +101,8 @@ function canvasBox(element: Element, canvas: HTMLElement | null, scale: number) 
   return { left: (box.left - origin.left) / scale, top: (box.top - origin.top) / scale, width: box.width / scale, height: box.height / scale };
 }
 
-export const ReplayController = memo(function ReplayController({ mode, interactive, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onRelease, idleHint = null, cameraMarks = null, cameraKeys = null, onGotoCameraKey, fineOpen = false, onToggleFine }: ReplayControllerProps) {
+export const ReplayController = memo(function ReplayController({ mode, interactive, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onRelease, idleHint = null, cameraMarks = null, cameraKeys = null, onGotoCameraKey, fineOpen = false, onToggleFine,
+  scriptMarks = null, scriptSteps = null, scriptPage = false, onGotoScriptStep, directing = false }: ReplayControllerProps) {
   const scale = useOverlayScale();
   const visible = useOverlayVisible();
   const full = mode === "full";
@@ -266,13 +277,16 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
     return () => { for (const target of targets) target.removeEventListener("wheel", onWheel); };
   }, [operable, fineShown]);
 
-  // --- Camera keys (R6): previous / next like a click on the panel's key row ------------------------------------------
-  const keyTimes = useMemo(() => cameraKeys?.map((key) => key.atMs) ?? [], [cameraKeys]);
+  // --- Camera keys (R6): previous / next like a click on the panel's key row; on the script page, its cut points ------
+  const keyTimes = useMemo(() => (scriptPage ? scriptSteps : cameraKeys)?.map((key) => key.atMs) ?? [], [cameraKeys, scriptPage, scriptSteps]);
+  const gotoMark = scriptPage ? onGotoScriptStep : onGotoCameraKey;
   const stepKey = (direction: "prev" | "next") => {
     const index = adjacentCameraKey(keyTimes, shownMs(), direction);
-    if (index !== null) onGotoCameraKey?.(index);
+    if (index !== null) gotoMark?.(index);
   };
-  const keysDisabled = demo === null || keyTimes.length === 0 || !onGotoCameraKey;
+  const keysDisabled = demo === null || keyTimes.length === 0 || !gotoMark;
+  const prevTip = scriptPage ? REPLAY_TEXT.tooltip.stepPrev : REPLAY_TEXT.tooltip.keyPrev;
+  const nextTip = scriptPage ? REPLAY_TEXT.tooltip.stepNext : REPLAY_TEXT.tooltip.keyNext;
 
   // --- Popups, tooltip, quit confirmation -------------------------------------------------------------------------
   const [popup, setPopup] = useState<{ kind: Popup; left: number; width?: number }>({ kind: null, left: 0 });
@@ -385,7 +399,8 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
     const next = nextKillAfter(demo.timeline, position(), REPLAY_KILL_LEAD_MS);
     if (!next) return;
     seek("to", next.seekMs);
-    if (next.killerSlot !== null) spectate(next.killerSlot);
+    // Following the camera script: the script picks the view (a pov command would stop it).
+    if (next.killerSlot !== null && !directing) spectate(next.killerSlot);
   };
   const toggleCamera = () => {
     if (povSlot !== null) return spectate(null);
@@ -481,15 +496,15 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
             </div>
           ) : null}
           {fineShown && demo ? (
-            <ReplayFineRuler ref={fineRef} rootRef={fineRootRef} durationMs={demo.duration_ms} scale={scale} keys={cameraKeys} operable={operable}
+            <ReplayFineRuler ref={fineRef} rootRef={fineRootRef} durationMs={demo.duration_ms} scale={scale} keys={cameraKeys} steps={scriptSteps} operable={operable}
               shownMs={shownMs} onScrub={(positionMs) => seek("to", positionMs)}
               start={<>
                 {editing === "fine" ? timeField("fine") : (
                   <button ref={fineTimeRef} type="button" className="replay-fine__time" aria-label="输入时刻" {...tip(REPLAY_TEXT.tooltip.typeTime)}
                     onClick={() => { setTooltip(null); setEditing("fine"); }} />
                 )}
-                <button type="button" className="replay-interactive" disabled={keysDisabled} aria-label={REPLAY_TEXT.tooltip.keyPrev}
-                  {...tip(REPLAY_TEXT.tooltip.keyPrev)} onClick={() => stepKey("prev")}>
+                <button type="button" className="replay-interactive" disabled={keysDisabled} aria-label={prevTip}
+                  {...tip(prevTip)} onClick={() => stepKey("prev")}>
                   <span className="replay-icon replay-icon--key-step" data-mirrored />
                 </button>
                 <button type="button" className="replay-interactive" aria-label={REPLAY_TEXT.tooltip.frameBack}
@@ -502,8 +517,8 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
                   {...tip(REPLAY_TEXT.tooltip.frameForward)} onClick={() => seek("frames", 1)}>
                   <span className="replay-icon replay-icon--frame-step" />
                 </button>
-                <button type="button" className="replay-interactive" disabled={keysDisabled} aria-label={REPLAY_TEXT.tooltip.keyNext}
-                  {...tip(REPLAY_TEXT.tooltip.keyNext)} onClick={() => stepKey("next")}>
+                <button type="button" className="replay-interactive" disabled={keysDisabled} aria-label={nextTip}
+                  {...tip(nextTip)} onClick={() => stepKey("next")}>
                   <span className="replay-icon replay-icon--key-step" />
                 </button>
               </>} />
@@ -527,6 +542,12 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
                     style={{ "--start": cameraMarks.span.start, "--end": cameraMarks.span.end } as CSSProperties} /> : null}
                   {cameraMarks.ticks.map((tick, index) => <span key={index} className="replay-camera-tick" data-selected={tick.selected || undefined}
                     style={{ "--at": tick.at, "--tick-color": tick.color } as CSSProperties} />)}
+                </div>
+              ) : null}
+              {scriptMarks ? (
+                <div className="replay-camera-marks" aria-hidden="true">
+                  {scriptMarks.map((mark, index) => <span key={index} className="replay-script-step" data-selected={mark.selected || undefined}
+                    style={{ "--at": mark.at } as CSSProperties} />)}
                 </div>
               ) : null}
               {highlightsOn && demo ? (
