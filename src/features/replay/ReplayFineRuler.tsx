@@ -116,7 +116,7 @@ export function ReplayFineRuler({ ref, durationMs, scale, keys, steps = null, op
   };
 
   return (
-    <div ref={rootRef} className="replay-fine" data-operable={operable || undefined}>
+    <div ref={rootRef} className="replay-fine" data-hit-region data-operable={operable || undefined}>
       <div className="replay-fine__side">{start}</div>
       <div ref={trackRef} className="replay-fine__track" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
         onPointerCancel={() => { dragRef.current = null; }}>

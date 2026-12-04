@@ -40,8 +40,10 @@ const STOPPED_TEXT = "脚本已停：你手动切了视角。打开「按脚本�
 
 /** Which page the panel shows: the selected shot, or the camera script (task 12-04-replay-camera-script). */
 export type CameraPanelPage = "shot" | "script";
-/** Whether the panel holds the mouse and keyboard (the replay control key); the number fields drop their edits without. */
+/** Whether the panel takes the mouse (`interactive`); the number fields drop their edits without. */
 const InteractiveContext = createContext(true);
+/** A number field switched to typing: the panel needs the keyboard (`onNeedKeyboard`). */
+const NeedKeyboardContext = createContext<() => void>(() => undefined);
 
 export type ReplayCameraPanelProps = {
   camera: ReplayCamera;
@@ -54,10 +56,13 @@ export type ReplayCameraPanelProps = {
   onSelectKey(atMs: number | null): void;
   onCommand(command: ReplayCommand): boolean;
   /**
-   * Under control (the replay control key, task 12-03-replay-input-control). Without it the panel stays on screen
-   * unchanged but takes no input, and its menus, rename, armed confirmations and unsent number edits are dropped.
+   * The panel takes the mouse: under control (the replay control key, task 12-03-replay-input-control) or while the
+   * game shows its cursor (task 12-04-replay-direct-click). Without it the panel stays on screen unchanged but takes no
+   * input, and its menus, rename, armed confirmations and unsent number edits are dropped.
    */
   interactive: boolean;
+  /** A rename or a typed number opened with the mouse alone: take control so it can be typed in. */
+  onNeedKeyboard?(): void;
   /** The bar's zoomed timeline is open: the panel sits above it (task 12-03-replay-fine-seek). */
   raised?: boolean;
   /** The page shown (App keeps it: the timeline marks the script's cut points on the script page). */
@@ -85,7 +90,7 @@ type MenuState = { menu: Menu; left: number; top?: number; bottom?: number } | n
 
 const speedLabel = (speed: number | null) => speed === null || speed === 0 ? "不变" : `${speed}×`;
 
-export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durationMs, players, povSlot, selectedKeyAtMs, onSelectKey, onCommand, interactive,
+export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durationMs, players, povSlot, selectedKeyAtMs, onSelectKey, onCommand, interactive, onNeedKeyboard,
   raised = false, page, onPage, selectedStepAtMs, onSelectStep, positionMs, playing }: ReplayCameraPanelProps) {
   const scale = useOverlayScale();
   const backdrop = useBackdropRef();
@@ -116,9 +121,11 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
   const [hint, setHint] = useState<string | null>(null);
   // A rename closed without Enter or a click away (Escape, control given back) is dropped, never committed by its blur.
   const renameCancelledRef = useRef(false);
+  const needKeyboard = useCallback(() => onNeedKeyboard?.(), [onNeedKeyboard]);
   const startRename = (name: string) => {
     renameCancelledRef.current = false;
     setRenaming(name);
+    needKeyboard();
   };
   const cancelRename = () => {
     renameCancelledRef.current = true;
@@ -274,9 +281,9 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
   const selectedRow = view.selectedKey === null ? null : view.keys[view.selectedKey];
   const selectedKey = shot && view.selectedKey !== null ? shot.keys[view.selectedKey] : null;
 
-  return <InteractiveContext.Provider value={interactive}><section className="replay-campanel-overlay" aria-label="运镜">
+  return <InteractiveContext.Provider value={interactive}><NeedKeyboardContext.Provider value={needKeyboard}><section className="replay-campanel-overlay" aria-label="运镜">
     <div className="replay-campanel-canvas" style={{ "--replay-scale": scale } as CSSProperties}>
-      <section ref={panelRef} className="replay-campanel" data-passive={interactive ? undefined : true} data-raised={raised || undefined}>
+      <section ref={panelRef} className="replay-campanel" data-hit-region data-passive={interactive ? undefined : true} data-raised={raised || undefined}>
         {/* 1. Shot tabs and the camera-view switch */}
         <header className="replay-campanel__tabs">
           <button type="button" className="replay-campanel__tab replay-campanel__tab--script" data-selected={scripting || undefined} disabled={view.loading}
@@ -501,12 +508,12 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
           </footer>
         </>}
 
-        {menu ? <div className="replay-campanel-menu" style={{ left: menu.left, top: menu.top, bottom: menu.bottom }}>
+        {menu ? <div className="replay-campanel-menu" data-hit-region style={{ left: menu.left, top: menu.top, bottom: menu.bottom }}>
           {renderMenu(menu.menu)}
         </div> : null}
       </section>
     </div>
-  </section></InteractiveContext.Provider>;
+  </section></NeedKeyboardContext.Provider></InteractiveContext.Provider>;
 
   function renderMenu(open: Menu): ReactNode {
     const entry = (label: string, act: () => void, options: { disabled?: boolean; on?: boolean; title?: string; style?: CSSProperties; key?: string } = {}) =>
@@ -657,6 +664,7 @@ function NumberField({ field, value, revision, disabled, format, parse, clamp, o
 }) {
   const scale = useOverlayScale();
   const interactive = useContext(InteractiveContext);
+  const needKeyboard = useContext(NeedKeyboardContext);
   const [draft, setDraft] = useState<number | null>(null);
   const [typing, setTyping] = useState(false);
   const drag = useRef<{ x: number; start: number; moved: boolean; pointer: number } | null>(null);
@@ -709,6 +717,7 @@ function NumberField({ field, value, revision, disabled, format, parse, clamp, o
     drag.current = null;
     if (!state.moved) {
       typingCancelledRef.current = false;
+      needKeyboard();
       return setTyping(true);
     }
     const dx = (event.clientX - state.x) / scale;

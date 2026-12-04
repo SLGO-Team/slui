@@ -137,3 +137,26 @@ SLUI 侧回放镜头脚本（SLGO R19）：协议 replay.camera 带 script / dir
 ### Status
 
 [OK] **Completed**
+
+
+## Session 92: 回放 UI 直接点击
+<!-- trellis-session: v=2 fp=c7f585ba9d709b25 -->
+
+**Date**: 2026-12-04
+**Task**: 回放 UI 直接点击
+**Branch**: `feat/replay-direct-click`
+
+### Summary
+
+观战时游戏显示鼠标，回放条与运镜面板无需 F7 即可直接点击：被动悬浮窗只在 data-hit-region 区域清除 WS_EX_TRANSPARENT（保留 NOACTIVATE，不抢前台），光标信号取 GetCursorInfo；文本框点开自动接管键盘。游戏内实测通过，日志确认观战 showing/handle=true、锁定时均 false。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `e2d790e` | feat(replay): click the replay UI directly while the game shows its cursor |
+| `cbab86b` | docs(task): record the replay direct click live result |
+
+### Status
+
+[OK] **Completed**

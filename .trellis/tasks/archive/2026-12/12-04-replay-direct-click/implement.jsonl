@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/system-boundaries.md", "reason": "overlay input modes, click-through rules, replay control key, Tauri command table"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "passive overlay must not steal focus; Windows smoke check rules"}

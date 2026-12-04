@@ -57,6 +57,7 @@ import { useGameRunning } from "./app/useGameRunning";
 import { LiveMinimapRadar } from "./features/minimap/MinimapRadar";
 import { useMinimapFeature } from "./features/minimap/useMinimapFeature";
 import type { MinimapPreviewOptions } from "./mocks/minimapFixtures";
+import { useOverlayHitRegions, type HitRegion } from "./platform/hitRegions";
 import { createPreviewGameForegroundSource, foregroundLoss, subscribeGameForeground, type GameForegroundState } from "./platform/gameForeground";
 import { DEFAULT_AUDIO_SETTINGS } from "./platform/audioSettings";
 import { DEFAULT_OVERLAY_SETTINGS, shouldAutoEnableOverlay } from "./platform/overlaySettings";
@@ -110,6 +111,8 @@ declare global {
     __SLUI_MINIMAP_DEBUG__?: {
       configure(options: Partial<MinimapPreviewOptions>): void;
       setFocused(focused: boolean): void;
+      /** The game's cursor shown (free) or locked while it is focused (replay direct click). */
+      setCursorFree(free: boolean): void;
       rebuild(layout?: number): void;
       invalidate(kind: "invalid" | "incompatible"): void;
       disconnect(): Promise<void>;
@@ -245,7 +248,7 @@ function App({ harness }: AppProps) {
   // and taking it from the game keeps it (the game alone loses the foreground at that moment).
   const [overGame, setOverGame] = useState(false);
   // The native foreground sample itself: the shop and chat close when the overlay stops holding it.
-  const [foreground, setForeground] = useState<Pick<GameForegroundState, "focused" | "overGame">>({ focused: false, overGame: false });
+  const [foreground, setForeground] = useState<Pick<GameForegroundState, "focused" | "overGame" | "cursorFree">>({ focused: false, overGame: false, cursorFree: false });
   const shopHeldForegroundRef = useRef(false);
   const chatHeldForegroundRef = useRef(false);
   // An elevated game (SLUI not elevated) or exclusive fullscreen: SLUI cannot take input over the game, so the shop,
@@ -504,7 +507,7 @@ function App({ harness }: AppProps) {
     return subscribe((state) => {
       minimapFeature.setGameForeground(state);
       setOverGame(state.overGame);
-      setForeground({ focused: state.focused, overGame: state.overGame });
+      setForeground({ focused: state.focused, overGame: state.overGame, cursorFree: state.cursorFree });
     });
   }, [previewFocus, minimapFeature.setGameForeground]);
 
@@ -526,6 +529,7 @@ function App({ harness }: AppProps) {
     const control: NonNullable<Window["__SLUI_MINIMAP_DEBUG__"]> = {
       configure: (options) => setMinimapOptions((current) => ({ ...current, ...options })),
       setFocused: previewFocus.setFocused,
+      setCursorFree: previewFocus.setCursorFree,
       rebuild: (layout) => mockConnection.rebuildMinimap(layout),
       invalidate: (kind) => mockConnection.invalidateMinimap(kind),
       disconnect: () => mockConnection.disconnect(),
@@ -726,6 +730,10 @@ function App({ harness }: AppProps) {
   replayModeRef.current = replayMode;
   // The full bar holds the mouse and keyboard (control implies the full bar, replayBarStep).
   const replayControlShown = replayMode && replayBar.control && sessionLive && !inputBlocked;
+  // Direct click (task 12-04-replay-direct-click): with the game in front showing its cursor, the full bar and camera
+  // panel take the mouse over their own boxes (useOverlayHitRegions) and leave the foreground and keyboard to the game.
+  const replayPointer = replayMode && sessionLive && !inputBlocked && !replayBar.control && replayBar.display === "full"
+    && foreground.focused && foreground.cursorFree;
   // What the bar shows (null: none, the match-server overlay); the root's data-replay-bar lifts the bottom HUD.
   const replayBarMode = !replayMode || !sessionLive || replayBar.display === "hidden" ? null : replayBar.display;
   const overlayInteractive = sessionLive && !inputBlocked
@@ -1023,7 +1031,18 @@ function App({ harness }: AppProps) {
   const closeReplayCatalog = useCallback(() => setReplayCatalogOpen(false), []);
   const releaseReplayEscape = useCallback(() => releaseReplayControl("escape"), [releaseReplayControl]);
   // The full bar without control tells how to take it (the lowest status line).
-  const replayIdleHint = replayBarMode === "full" && !replayControlShown ? `按 ${hotkeyLabel(replayControlKey)} 操作回放` : null;
+  const replayIdleHint = replayBarMode === "full" && !replayControlShown
+    ? replayPointer ? `按 ${hotkeyLabel(replayControlKey)} 用键盘操作回放` : `按 ${hotkeyLabel(replayControlKey)} 操作回放`
+    : null;
+  // A text field opened by direct click needs the keyboard: control is taken as with the control key.
+  const takeReplayKeyboard = useCallback(() => {
+    closeShopFor("replay-key");
+    stepReplayBar({ type: "take", reason: "text field" });
+  }, [closeShopFor, stepReplayBar]);
+  const sendHitRegions = useCallback((regions: readonly HitRegion[]) => {
+    void overlayController.setHitRegions(regions).catch((error: unknown) => console.error("Unable to set overlay hit regions", error));
+  }, [overlayController]);
+  useOverlayHitRegions(replayPointer, sendHitRegions);
   const loadReplay = useCallback((matchId: string) => handleReplayCommand(replayLoad(matchId)), [handleReplayCommand]);
   const pinReplay = useCallback((matchId: string, reason: string) => handleReplayCommand(replayPin(matchId, reason)), [handleReplayCommand]);
   const unpinReplay = useCallback((matchId: string) => handleReplayCommand(replayUnpin(matchId)), [handleReplayCommand]);
@@ -1176,7 +1195,8 @@ function App({ harness }: AppProps) {
           onDiagnostic={overlayController.log}
         />
         {replayBarMode !== null ? (
-          <ReplayController mode={replayBarMode} interactive={replayControlShown} replay={replayFeature.state} hud={hud} catalogOpen={replayCatalogShown}
+          <ReplayController mode={replayBarMode} interactive={replayControlShown || replayPointer} keyboard={replayControlShown}
+            onNeedKeyboard={takeReplayKeyboard} replay={replayFeature.state} hud={hud} catalogOpen={replayCatalogShown}
             highlights={replayHighlights} commandWaitMs={replayCommandWaitMs} onCommand={handleReplayCommand} onToggleCatalog={toggleReplayCatalog} onRelease={releaseReplayEscape}
             idleHint={replayIdleHint} cameraMarks={cameraMarks} cameraKeys={cameraKeys} onGotoCameraKey={gotoBarCameraKey}
             fineOpen={replayFineOpen} onToggleFine={toggleReplayFine}
@@ -1185,7 +1205,8 @@ function App({ harness }: AppProps) {
         ) : null}
         {cameraPanelShown && replayCamera && replayDemo ? (
           <ReplayCameraPanel camera={replayCamera} durationMs={replayDemo.duration_ms} players={cameraPlayers} povSlot={replayPovSlot}
-            selectedKeyAtMs={cameraKeyAtMs} onSelectKey={setCameraKeyAtMs} onCommand={handleCameraCommand} interactive={replayControlShown}
+            selectedKeyAtMs={cameraKeyAtMs} onSelectKey={setCameraKeyAtMs} onCommand={handleCameraCommand} interactive={replayControlShown || replayPointer}
+            onNeedKeyboard={takeReplayKeyboard}
             raised={replayFineShown} page={cameraPage} onPage={setCameraPage} selectedStepAtMs={cameraStepAtMs} onSelectStep={setCameraStepAtMs}
             positionMs={replayPositionMs} playing={replayPlaying} />
         ) : null}

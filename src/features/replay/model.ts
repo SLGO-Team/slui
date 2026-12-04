@@ -303,6 +303,11 @@ export type ReplayBarInput =
   | { type: "display-key" }
   /** The control key. `canTake`: the game holds the foreground and the session is live (the overlay keys' rule). */
   | { type: "control-key"; canTake: boolean }
+  /**
+   * Control taken without its key: a text field opened with the mouse while the game shows its cursor (task
+   * 12-04-replay-direct-click). Like the key's take, never a release.
+   */
+  | { type: "take"; reason: string }
   /** Control ends without a key of its own: Escape, the foreground lost, input blocked, the session not live. */
   | { type: "release"; reason: string }
   /** Replay mode left: back to the initial state. */
@@ -322,6 +327,8 @@ export function replayBarStep(state: ReplayBarState, input: ReplayBarInput): { s
       if (state.control) return { state: { ...state, control: false }, log: "replay control released: control key" };
       if (!input.canTake) return { state, log: null };
       return { state: { display: "full", control: true }, log: `replay control taken${state.display === "full" ? "" : " (bar full)"}` };
+    case "take":
+      return state.control ? { state, log: null } : { state: { display: "full", control: true }, log: `replay control taken: ${input.reason}` };
     case "release":
       return state.control ? { state: { ...state, control: false }, log: `replay control released: ${input.reason}` } : { state, log: null };
     case "reset":

@@ -12,6 +12,7 @@ import {
   type SteamIdentityProof,
 } from "../contracts";
 import { DEFAULT_HOTKEYS, HOTKEY_ACTIONS, hotkeyFromEvent, hotkeyVirtualKey, isTypableHotkey, normalizeHotkeys, type HotkeySettings } from "./hotkeys";
+import type { HitRegion } from "./hitRegions";
 
 export interface SteamClientIdentity {
   getCurrentUser(): Promise<SteamIdentity | null>;
@@ -85,6 +86,11 @@ export type ScoreboardInputListener = {
 // Interaction is never a user toggle: the overlay derives it from which UI is open.
 export type OverlayWindowController = {
   setInteractive(interactive: boolean): Promise<void>;
+  /**
+   * The replay UI's boxes that take the mouse while the game shows its cursor (overlay CSS px; empty: none). Only the
+   * passive overlay uses them, and never takes the foreground for them (task 12-04-replay-direct-click).
+   */
+  setHitRegions(regions: readonly HitRegion[]): Promise<void>;
   /** Makes the interactive overlay the foreground window so it receives typing; false hands the keyboard back. */
   setKeyboardFocus(focused: boolean): Promise<void>;
   /** Overlay diagnostics; the desktop app prints them to its stderr (the `tauri dev` terminal). */
@@ -117,6 +123,11 @@ export function createOverlayWindowController(): OverlayWindowController {
       if (!isTauri) return;
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("set_overlay_interactive", { interactive });
+    },
+    async setHitRegions(regions) {
+      if (!isTauri) return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("set_overlay_hit_regions", { regions });
     },
     async setKeyboardFocus(focused) {
       if (!isTauri) return;
