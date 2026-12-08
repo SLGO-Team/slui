@@ -1,0 +1,6 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-b4c2bc51",
+  "action": "set_path",
+  "shot": "cam1"
+}

@@ -4,6 +4,7 @@ import {
   type ReplayCameraCommand,
   type ReplayCameraInterp,
   type ReplayCameraKeyField,
+  type ReplayCameraOrbitPatch,
   type ReplayCameraPreset,
   type ReplayCameraScriptTarget,
   type ReplayPovCommand,
@@ -17,6 +18,7 @@ const camera = (action: ReplayCameraAction): ReplayCameraCommand =>
   ({ kind: "command.replay.camera", command_id: createCommandId("replay"), ...action }) as ReplayCameraCommand;
 
 export const cameraCreate = (position: "path" | "follow" | "orbit") => camera({ action: "create", position });
+export const cameraSetPath = (shot: string) => camera({ action: "set_path", shot });
 export const cameraSelect = (shot: string) => camera({ action: "select", shot });
 export const cameraRename = (shot: string, name: string) => camera({ action: "rename", shot, name });
 export const cameraDelete = (shot: string) => camera({ action: "delete", shot });
@@ -57,6 +59,7 @@ export const cameraThrows = (shot: string, throws: boolean, throwSpeed?: number)
     : { action: "throws", shot, throws });
 export const cameraOrbit = (shot: string, center: number | "here", numbers: { radius?: number; period?: number; height?: number } = {}) =>
   camera({ action: "orbit", shot, center, ...numbers });
+export const cameraSetOrbit = (shot: string, numbers: ReplayCameraOrbitPatch) => camera({ action: "orbit_set", shot, ...numbers });
 
 /** The aim choices of the panel's 朝向 menu (`aim` action values; `view_back` = `view` with `reverse`). */
 export type CameraAimChoice = "path" | "slot" | "object" | "here" | "heading" | "view" | "view_back";

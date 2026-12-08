@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Frontend regression and quality checks"}
+{"file": ".trellis/spec/frontend/system-boundaries.md", "reason": "Replay protocol and integration checks"}

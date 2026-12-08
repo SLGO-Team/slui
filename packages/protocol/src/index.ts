@@ -1035,6 +1035,9 @@ export type ReplayUnpinCommand = { kind: "command.replay.unpin"; command_id: str
 /** `command.replay.camera` `key_set_value` fields: a coordinate or angle of the key, or its time (`at_ms`). */
 export const REPLAY_CAMERA_KEY_FIELDS = ["x", "y", "z", "yaw", "pitch", "at_ms"] as const;
 export type ReplayCameraKeyField = (typeof REPLAY_CAMERA_KEY_FIELDS)[number];
+/** An edit to one or more numbers of an existing orbit. */
+export type ReplayCameraOrbitPatch = { radius?: number; period?: number; height?: number }
+  & ({ radius: number } | { period: number } | { height: number });
 /**
  * One camera edit (README "Replay camera", "Camera commands"). Every action but `create`, `path_display` and the
  * `script_*` ones names its `shot` and selects it for the sender; `index` addresses `keys` of the latest
@@ -1044,6 +1047,8 @@ export type ReplayCameraAction =
   /** `position`: the new shot's kind (default `path`); `name` defaults to the next free `camN`. */
   | { action: "create"; name?: string; position?: "path" | "follow" | "orbit" }
   | { action: "select" | "delete" | "view" | "preview" | "key_clear"; shot: string }
+  /** Convert an existing shot to a path, keeping its identity and keyframes. */
+  | { action: "set_path"; shot: string }
   | { action: "rename"; shot: string; name: string }
   | { action: "key_add"; shot: string; interp: ReplayCameraInterp; cut: boolean }
   | { action: "key_goto" | "key_set_here" | "key_set_now" | "key_copy" | "key_delete"; shot: string; index: number }
@@ -1059,6 +1064,8 @@ export type ReplayCameraAction =
   | { action: "throws"; shot: string; throws: false }
   /** Orbit a recorded player, or the sender's free-camera position (`"here"`); omitted numbers keep the shot's. */
   | { action: "orbit"; shot: string; center: number | "here"; radius?: number; period?: number; height?: number }
+  /** Update orbit numbers, keeping the center, aim and phase origin. */
+  | ({ action: "orbit_set"; shot: string } & ReplayCameraOrbitPatch)
   | { action: "aim"; shot: string; aim: "path" | "here" | "object" }
   | { action: "aim"; shot: string; aim: "slot"; slot: number }
   | { action: "aim"; shot: string; aim: "heading"; pitch?: number }
@@ -2367,7 +2374,7 @@ function parseReplayCommand(command: Record<string, unknown>): ParseResult<Repla
   }
 }
 
-const REPLAY_CAMERA_SHOT_ACTIONS: readonly unknown[] = ["select", "delete", "view", "preview", "key_clear"];
+const REPLAY_CAMERA_SHOT_ACTIONS: readonly unknown[] = ["select", "delete", "view", "preview", "key_clear", "set_path"];
 const REPLAY_CAMERA_INDEX_ACTIONS: readonly unknown[] = ["key_goto", "key_set_here", "key_set_now", "key_copy", "key_delete"];
 
 /** The fields of one `command.replay.camera` action (README "Camera commands"); `kind` and `command_id` are checked by the caller. */
@@ -2411,8 +2418,15 @@ function isReplayCameraAction(command: Record<string, unknown>): boolean {
       if (command.throws === false) return shotFields("throws");
       return command.throws === true && shotFields("throws", "throw_speed") && optional("throw_speed", isThrowSpeed);
     case "orbit":
-      return shotFields("center", "radius", "period", "height") && (command.center === "here" || isReplaySlot(command.center))
-        && optional("radius", isOrbitRadius) && optional("period", isOrbitPeriod) && optional("height", isCameraOffset);
+    case "orbit_set": {
+      const numbers = ["radius", "period", "height"];
+      if (action === "orbit") {
+        if (!shotFields("center", ...numbers) || !(command.center === "here" || isReplaySlot(command.center))) return false;
+      } else if (!shotFields(...numbers) || !numbers.some((key) => command[key] !== undefined)) {
+        return false;
+      }
+      return optional("radius", isOrbitRadius) && optional("period", isOrbitPeriod) && optional("height", isCameraOffset);
+    }
     case "aim":
       switch (command.aim) {
         case "path":

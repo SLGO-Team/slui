@@ -1546,7 +1546,7 @@ console.log("contract smoke: ok");
   assert.equal(cam({ action: "create" }), true, "create needs nothing");
   assert.equal(cam({ action: "create", position: "mount" }), false, "create makes path, follow or orbit shots");
   assert.equal(cam({ action: "create", name: "now" }), false, "a reserved name");
-  for (const action of ["select", "delete", "view", "preview", "key_clear"]) {
+  for (const action of ["select", "delete", "view", "preview", "key_clear", "set_path"]) {
     assert.equal(cam({ action, shot: "cam1" }), true, `${action} takes a shot`);
     assert.equal(cam({ action }), false, `${action} needs a shot`);
   }
@@ -1588,6 +1588,15 @@ console.log("contract smoke: ok");
   assert.equal(cam({ action: "orbit", shot: "cam1", center: "here" }), true);
   assert.equal(cam({ action: "orbit", shot: "cam1", center: 1, period: 0.05 }), false, "a period under 0.1 s");
   assert.equal(cam({ action: "orbit", shot: "cam1", center: "there" }), false, "center is a slot or here");
+  assert.equal(cam({ action: "set_path", shot: "cam1", aim: "path" }), false, "set_path takes only the shot");
+  assert.equal(cam({ action: "set_path", shot: "hErE" }), false, "shot names exclude reserved words regardless of case");
+  const orbitSet = { action: "orbit_set", shot: "orbit-a" };
+  assert.equal(cam({ ...orbitSet, radius: 0.1, period: -600, height: 50 }), true, "orbit_set accepts file limits");
+  assert.equal(cam({ ...orbitSet, height: 0 }), true, "zero height is an edit");
+  assert.equal(cam(orbitSet), false, "orbit_set needs at least one number");
+  assert.equal(cam({ ...orbitSet, radius: 4, center: 1 }), false, "orbit_set keeps the existing center");
+  assert.equal(cam({ ...orbitSet, radius: 4, period: -0.05 }), false, "all members of a patch must be valid");
+  assert.equal(cam({ ...orbitSet, height: -50.01 }), false, "the height must fit the file range");
   for (const aim of ["path", "here", "object"]) assert.equal(cam({ action: "aim", shot: "cam1", aim }), true, `aim ${aim}`);
   assert.equal(cam({ action: "aim", shot: "cam1", aim: "slot", slot: 2 }), true);
   assert.equal(cam({ action: "aim", shot: "cam1", aim: "slot" }), false, "aim slot needs a slot");
