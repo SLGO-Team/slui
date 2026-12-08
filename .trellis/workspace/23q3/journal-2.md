@@ -160,3 +160,25 @@ SLUI 侧回放镜头脚本（SLGO R19）：协议 replay.camera 带 script / dir
 ### Status
 
 [OK] **Completed**
+
+
+## Session 93: 修复回放运镜编辑交互
+<!-- trellis-session: v=2 fp=4e5f2c3a60057221 -->
+
+**Date**: 2026-12-08
+**Task**: 修复回放运镜编辑交互
+**Branch**: `fix/replay-camera-editor-interactions`
+
+### Summary
+
+允许原镜头切回路径，修复跟拍目标校验并支持环绕数值原地编辑。客户端、插件、sidecar 和本地 Chromium 模拟回放验证通过。正式回放服仍待部署后验收。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `90a0929` | fix(replay): 修复运镜类型、预设和环绕参数交互 |
+
+### Status
+
+[OK] **Completed**
