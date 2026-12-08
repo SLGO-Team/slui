@@ -11,12 +11,12 @@ import {
   cameraAim, cameraCreate, cameraDelete, cameraFollow, cameraFollowOffsets, cameraKeyAdd, cameraKeyClear, cameraKeyCopy, cameraKeyCut, cameraKeyDelete,
   gotoCameraKey, cameraKeyInterp, cameraKeySetHere, cameraKeySetNow, cameraKeySpeed, cameraKeyValue, cameraLeaveView, cameraOrbit, cameraPathDisplay,
   cameraPreview, cameraRename, cameraScriptAdd, cameraScriptClear, cameraScriptDelete, cameraScriptDirect, cameraScriptPreview, cameraScriptSetNow,
-  cameraScriptSetTarget, cameraScriptSetTime, cameraSelect, cameraThrows, cameraView, type CameraAimChoice,
+  cameraScriptSetTarget, cameraScriptSetTime, cameraSelect, cameraSetOrbit, cameraSetPath, cameraThrows, cameraView, type CameraAimChoice,
 } from "./commands.ts";
 import {
   CAMERA_AIM_LABELS, CAMERA_INTERP_LABELS, CAMERA_KIND_LABELS, CAMERA_KINDS, CAMERA_PRESET_LABELS, CAMERA_SPEEDS, cameraAimLabel, cameraAimOptions,
   cameraAimValue, cameraTargetSlot, clampField, clampOrbitPeriod, FOLLOW_PRESETS, formatKeyTime, FREE_CAMERA_AIMS, KEY_FIELDS, MOUNT_PRESETS, OFFSET_FIELD,
-  ORBIT_FIELDS, parseKeyTime, PITCH_FIELD, sameScriptTarget, scriptAddTarget, scriptTargetKey, selectCameraPanel, selectScriptPanel, shotUsesTarget,
+  ORBIT_FIELDS, parseKeyTime, PITCH_FIELD, sameScriptTarget, scriptAddTarget, scriptTargetKey, selectCameraPanel, selectScriptPanel, shotTargetSlot, shotUsesTarget,
   validateShotName, type CameraNumberField,
 } from "./model.ts";
 import "./ReplayCameraPanel.css";
@@ -32,6 +32,7 @@ const CONFIRM_MS = 3000;
 const DRAG_THRESHOLD = 3;
 /** A committed number shows its new value until the next replay.camera, or this long (a refusal changes nothing). */
 const DRAFT_HOLD_MS = 3000;
+const NO_RECORDED_PLAYER = "录像里没有可用玩家";
 /** The script page redraws the current step this often while playing. */
 const SCRIPT_TICK_MS = 100;
 /** A script step's time: dragged a recorded frame per design pixel, typed as mm:ss.fff. */
@@ -113,6 +114,10 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
   const isPath = shot?.position.kind === "path";
   const following = shot && (shot.position.kind === "follow" || shot.position.kind === "mount") ? shot.position : null;
   const targetSlot = cameraTargetSlot(shot, povSlot, order.map((row) => row.slot));
+  const assignedSlot = shot ? shotTargetSlot(shot) : null;
+  const usesTarget = shot !== null && shotUsesTarget(shot);
+  const emptyTargetRoster = usesTarget && order.length === 0;
+  const targetEditable = editable && usesTarget && order.length > 0;
 
   // --- Menus, rename, armed confirmations, a local hint ---------------------------------------------------------
   const [menu, setMenu] = useState<MenuState>(null);
@@ -229,10 +234,13 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
 
   // --- Actions --------------------------------------------------------------------------------------------------
   const switchKind = (kind: ReplayCameraPositionKind) => {
-    if (!shot || shot.position.kind === kind || kind === "path" || targetSlot === null) return;
-    if (kind === "follow") send(cameraFollow(shot.name, targetSlot));
-    else if (kind === "mount") send(cameraFollow(shot.name, targetSlot, "gun"));
-    else send(cameraOrbit(shot.name, targetSlot));
+    if (!shot || shot.position.kind === kind) return;
+    if (kind === "path") send(cameraSetPath(shot.name));
+    else if (kind === "orbit") {
+      if (targetSlot !== null || freeCamera) send(cameraOrbit(shot.name, targetSlot ?? "here"));
+    } else if (targetSlot !== null) {
+      send(cameraFollow(shot.name, targetSlot, kind === "follow" ? "behind" : "gun"));
+    }
   };
   const setTarget = (slot: number) => {
     if (!shot) return;
@@ -243,7 +251,7 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
   };
   const stepTarget = (step: 1 | -1) => {
     if (order.length === 0) return;
-    const index = order.findIndex((row) => row.slot === targetSlot);
+    const index = order.findIndex((row) => row.slot === assignedSlot);
     const next = index < 0 ? (step > 0 ? 0 : order.length - 1) : (index + step + order.length) % order.length;
     setTarget(order[next].slot);
   };
@@ -393,11 +401,14 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
           <div className="replay-campanel__rows">
             <Row label="类型">
               <div className="replay-campanel__segments">
-                {CAMERA_KINDS.map((kind) => <button key={kind} type="button" className="replay-campanel__segment"
-                  data-on={shot.position.kind === kind || undefined}
-                  disabled={!editable || (kind === "path" && !isPath) || (kind !== "path" && targetSlot === null)}
-                  title={kind === "path" && !isPath ? "路径镜头请用 ＋ 新建" : undefined}
-                  onClick={() => switchKind(kind)}>{CAMERA_KIND_LABELS[kind]}</button>)}
+                {CAMERA_KINDS.map((kind) => {
+                  const missingTarget = kind !== "path" && targetSlot === null && (kind !== "orbit" || !freeCamera);
+                  return <button key={kind} type="button" className="replay-campanel__segment"
+                    data-on={shot.position.kind === kind || undefined}
+                    disabled={!editable || missingTarget}
+                    title={missingTarget ? kind === "orbit" ? "没有录像玩家可作中心，请先回自由视角" : NO_RECORDED_PLAYER : undefined}
+                    onClick={() => switchKind(kind)}>{CAMERA_KIND_LABELS[kind]}</button>;
+                })}
               </div>
             </Row>
             <Row label="朝向">
@@ -406,22 +417,25 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
                 <span>{cameraAimLabel(shot.aim)}</span><span className="replay-campanel__chevron" aria-hidden="true" />
               </button>
             </Row>
-            <Row label="目标" dim={!shotUsesTarget(shot)}>
-              <div className="replay-campanel__player">
-                <button type="button" className="replay-campanel__step" aria-label="上一名玩家" disabled={!editable || !shotUsesTarget(shot)}
+            <Row label="目标" dim={!usesTarget}>
+              <div className="replay-campanel__player" title={emptyTargetRoster ? "录像玩家列表为空" : undefined}>
+                <button type="button" className="replay-campanel__step" aria-label="上一名玩家" disabled={!targetEditable}
                   onClick={() => stepTarget(-1)}><span className="replay-campanel__arrow" /></button>
-                <button type="button" className="replay-campanel__player-name" disabled={!editable || !shotUsesTarget(shot)} data-menu-anchor
-                  style={nameStyle(roleOf.get(targetSlot ?? -1) ?? null)}
-                  onClick={(event) => openMenu({ kind: "player" }, event.currentTarget)}>{shotUsesTarget(shot) ? nameOf(targetSlot) : "—"}</button>
-                <button type="button" className="replay-campanel__step replay-campanel__step--next" aria-label="下一名玩家" disabled={!editable || !shotUsesTarget(shot)}
+                <button type="button" className="replay-campanel__player-name" disabled={!targetEditable} data-menu-anchor
+                  style={nameStyle(roleOf.get(assignedSlot ?? -1) ?? null)}
+                  onClick={(event) => openMenu({ kind: "player" }, event.currentTarget)}>
+                  {usesTarget ? nameOf(assignedSlot) : "—"}{emptyTargetRoster ? "（录像玩家列表为空）" : null}
+                </button>
+                <button type="button" className="replay-campanel__step replay-campanel__step--next" aria-label="下一名玩家" disabled={!targetEditable}
                   onClick={() => stepTarget(1)}><span className="replay-campanel__arrow" /></button>
               </div>
             </Row>
-            <Row label="预设" dim={shot.position.kind === "path" || shot.position.kind === "orbit"}>
+            <Row label="预设" dim={following === null}>
               <div className="replay-campanel__segments">
                 {(shot.position.kind === "mount" ? MOUNT_PRESETS : FOLLOW_PRESETS).map((preset) => <button key={preset} type="button"
-                  className="replay-campanel__segment" disabled={!editable || targetSlot === null || shot.position.kind === "path" || shot.position.kind === "orbit"}
-                  data-on={(shot.position.kind === "follow" || shot.position.kind === "mount") && shot.position.preset === preset || undefined}
+                  className="replay-campanel__segment" disabled={!editable || targetSlot === null || following === null}
+                  title={following !== null && targetSlot === null ? NO_RECORDED_PLAYER : undefined}
+                  data-on={following?.preset === preset || undefined}
                   onClick={() => targetSlot !== null && send(cameraFollow(shot.name, targetSlot, preset))}>{CAMERA_PRESET_LABELS[preset]}</button>)}
               </div>
             </Row>
@@ -489,7 +503,7 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
                 </div>
               </>}
             </div>
-          </> : <ShotParameters shot={shot} editable={editable} revision={camera} onCommand={send} />}
+          </> : <ShotParameters key={`${camera.match_id}:${shot.name}:${shot.position.kind}`} shot={shot} editable={editable} revision={camera} onCommand={send} />}
 
           {/* 5. Footer */}
           <footer className="replay-campanel__footer">
@@ -541,7 +555,7 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
       }
       case "player":
         return order.map((row) => entry(row.name, () => setTarget(row.slot), {
-          key: String(row.slot), on: row.slot === targetSlot, style: nameStyle(roleOf.get(row.slot) ?? null),
+          key: String(row.slot), on: row.slot === assignedSlot, style: nameStyle(roleOf.get(row.slot) ?? null),
         }));
       case "row":
         if (!shot) return null;
@@ -628,17 +642,16 @@ function ShotParameters({ shot, editable, revision, onCommand }: { shot: ReplayC
     </div>;
   }
   if (position.kind === "orbit") {
-    const center = position.center;
-    // A fixed-point centre can only be reset from where the sender stands (`center: "here"`): numbers are read-only then.
-    const canEdit = editable && center.kind === "slot";
-    const orbit = (patch: { radius?: number; period?: number; height?: number }) => center.kind === "slot" && onCommand(cameraOrbit(shot.name, center.slot, patch));
+    const { center } = position;
     return <div className="replay-campanel__editor">
-      <div className="replay-campanel__editor-title">环绕{center.kind === "slot" ? "" : center.kind === "point" ? "（中心为固定点，参数只读）" : "（中心为物体，参数只读）"}</div>
+      <div className="replay-campanel__editor-title">环绕{center.kind === "slot" ? "" : center.kind === "point" ? "（中心为固定点）" : "（中心为物体）"}</div>
       <div className="replay-campanel__fields">
-        <NumberField field={ORBIT_FIELDS.radius} value={position.radius} revision={revision} disabled={!canEdit} onCommit={(radius) => orbit({ radius })} />
-        <NumberField field={ORBIT_FIELDS.period} value={position.period} revision={revision} disabled={!canEdit} clamp={clampOrbitPeriod}
-          onCommit={(period) => orbit({ period })} />
-        <NumberField field={ORBIT_FIELDS.height} value={position.height} revision={revision} disabled={!canEdit} onCommit={(height) => orbit({ height })} />
+        <NumberField field={ORBIT_FIELDS.radius} value={position.radius} revision={revision} disabled={!editable}
+          onCommit={(radius) => onCommand(cameraSetOrbit(shot.name, { radius }))} />
+        <NumberField field={ORBIT_FIELDS.period} value={position.period} revision={revision} disabled={!editable} clamp={clampOrbitPeriod}
+          onCommit={(period) => onCommand(cameraSetOrbit(shot.name, { period }))} />
+        <NumberField field={ORBIT_FIELDS.height} value={position.height} revision={revision} disabled={!editable}
+          onCommit={(height) => onCommand(cameraSetOrbit(shot.name, { height }))} />
         <ReadOnly label="起点" value={formatKeyTime(position.t0_ms)} />
       </div>
     </div>;
@@ -666,37 +679,38 @@ function NumberField({ field, value, revision, disabled, format, parse, clamp, o
   const interactive = useContext(InteractiveContext);
   const needKeyboard = useContext(NeedKeyboardContext);
   const [draft, setDraft] = useState<number | null>(null);
-  const [typing, setTyping] = useState(false);
+  const [dragPreview, setDragPreview] = useState<number | null>(null);
+  const [typingFrom, setTypingFrom] = useState<number | null>(null);
   const drag = useRef<{ x: number; start: number; moved: boolean; pointer: number } | null>(null);
   const typingCancelledRef = useRef(false);
-  // Control back to the game: a drag in progress is dropped (its draft too) and a typed value is not committed.
+  // Losing control or editability cancels the active edit.
   useEffect(() => {
-    if (interactive) return;
+    if (interactive && !disabled) return;
     if (drag.current !== null) {
       drag.current = null;
-      setDraft(null);
+      setDragPreview(null);
     }
-    if (typing) {
+    if (typingFrom !== null) {
       typingCancelledRef.current = true;
-      setTyping(false);
+      setTypingFrom(null);
     }
-  }, [interactive, typing]);
+  }, [disabled, interactive, typingFrom]);
   const fit = useCallback((raw: number) => clamp ? clamp(raw) : clampField(field, raw), [clamp, field]);
   const show = (number: number) => format ? format(number) : `${number.toFixed(field.digits)}${field.unit ?? ""}`;
   useEffect(() => setDraft(null), [revision, value]);
   useEffect(() => {
-    if (draft === null || drag.current !== null) return undefined;
+    if (draft === null) return undefined;
     const timer = window.setTimeout(() => setDraft(null), DRAFT_HOLD_MS);
     return () => window.clearTimeout(timer);
   }, [draft]);
-  const commit = (next: number) => {
+  const commit = (next: number, start: number) => {
     const fitted = fit(next);
-    if (Math.abs(fitted - value) < 10 ** -(field.digits + 1)) return setDraft(null);
+    if (Math.abs(fitted - start) < 10 ** -(field.digits + 1)) return;
     setDraft(fitted);
     onCommit(fitted);
   };
   const onPointerDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
-    if (disabled || event.button !== 0) return;
+    if (disabled || !interactive || event.button !== 0 || drag.current !== null) return;
     // Capture keeps the drag past the field's edge; a pointer that is already gone (released mid-frame) cannot be captured.
     if (event.currentTarget.isConnected) {
       try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* not an active pointer: the drag still works inside the field */ }
@@ -709,19 +723,26 @@ function NumberField({ field, value, revision, disabled, format, parse, clamp, o
     const dx = (event.clientX - state.x) / scale;
     if (!state.moved && Math.abs(dx) < DRAG_THRESHOLD) return;
     state.moved = true;
-    setDraft(fit(state.start + Math.round(dx) * field.step));
+    setDragPreview(fit(state.start + Math.round(dx) * field.step));
   };
   const onPointerUp = (event: ReactPointerEvent<HTMLSpanElement>) => {
     const state = drag.current;
     if (!state || state.pointer !== event.pointerId) return;
     drag.current = null;
-    if (!state.moved) {
+    setDragPreview(null);
+    if (disabled || !interactive) return;
+    const dx = (event.clientX - state.x) / scale;
+    if (!state.moved && Math.abs(dx) < DRAG_THRESHOLD) {
       typingCancelledRef.current = false;
       needKeyboard();
-      return setTyping(true);
+      return setTypingFrom(state.start);
     }
-    const dx = (event.clientX - state.x) / scale;
-    commit(state.start + Math.round(dx) * field.step);
+    commit(state.start + Math.round(dx) * field.step, state.start);
+  };
+  const onPointerCancel = (event: ReactPointerEvent<HTMLSpanElement>) => {
+    if (drag.current?.pointer !== event.pointerId) return;
+    drag.current = null;
+    setDragPreview(null);
   };
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") event.currentTarget.blur();
@@ -732,20 +753,20 @@ function NumberField({ field, value, revision, disabled, format, parse, clamp, o
       event.currentTarget.blur();
     }
   };
-  const shown = draft ?? value;
+  const shown = dragPreview ?? draft ?? value;
   return <div className="replay-campanel__field" data-disabled={disabled || undefined}>
     <span className="replay-campanel__field-label">{field.label}</span>
-    {typing ? <input className="replay-campanel__field-input" autoFocus defaultValue={format ? format(shown) : shown.toFixed(field.digits)}
+    {typingFrom !== null ? <input className="replay-campanel__field-input" autoFocus defaultValue={format ? format(typingFrom) : typingFrom.toFixed(field.digits)}
       onFocus={(event) => event.currentTarget.select()} onKeyDown={onKeyDown}
       onBlur={(event) => {
-        setTyping(false);
-        if (event.currentTarget.dataset.cancelled || typingCancelledRef.current) return;
+        setTypingFrom(null);
+        if (disabled || !interactive || event.currentTarget.dataset.cancelled || typingCancelledRef.current) return;
         const text = event.currentTarget.value;
         const parsed = parse ? parse(text) : Number(text.replace(/[°ms\s]/g, ""));
-        if (parsed !== null && Number.isFinite(parsed) && text.trim() !== "") commit(parsed);
+        if (parsed !== null && Number.isFinite(parsed) && text.trim() !== "") commit(parsed, typingFrom);
       }} />
-      : <span className="replay-campanel__field-value" data-dragging={draft !== null || undefined}
+      : <span className="replay-campanel__field-value" data-dragging={dragPreview !== null || draft !== null || undefined}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
-        onPointerCancel={() => { drag.current = null; setDraft(null); }}>{show(shown)}</span>}
+        onPointerCancel={onPointerCancel} onLostPointerCapture={onPointerCancel}>{show(shown)}</span>}
   </div>;
 }

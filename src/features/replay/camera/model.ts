@@ -109,8 +109,8 @@ export function shotUsesTarget(shot: ReplayCameraShot): boolean {
 }
 
 /**
- * The slot a kind switch or a "看向玩家" uses: the shot's own player, else the first-person target, else the first
- * recorded player; null without any player.
+ * Prefer the shot's configured slot, then the first-person target, then a roster entry.
+ * The roster is capped, so a configured target can be valid without appearing in the roster.
  */
 export function cameraTargetSlot(shot: ReplayCameraShot | null, povSlot: number | null, slots: readonly number[]): number | null {
   const own = shot ? shotTargetSlot(shot) : null;

@@ -705,6 +705,7 @@ the `script_*` actions: into `script`, below 64) as of the latest
 |---|---|---|
 | `create` | `name?`, `position?` (`path`, `follow`, `orbit`; default `path`) | A new shot (default name the next free `camN`), selected |
 | `select` | `shot` | Select it |
+| `set_path` | `shot` | Convert to a path shot with keyframe aim. The shot, stored keys, and script references are retained. |
 | `rename` | `shot`, `name` | Rename (a viewer watching it keeps watching) |
 | `delete` | `shot` | Delete; its viewers return to the free camera |
 | `view` | `shot` | Watch through it (camera view); `command.replay.pov` leaves it |
@@ -724,6 +725,7 @@ the `script_*` actions: into `script`, below 64) as of the latest
 | `follow` | `shot`, `slot`, and `preset` or all of `back`, `up`, `side` (+/-50), or neither | Follow recorded player `slot`. A preset sets kind (`follow` / `mount`), offsets, `tau` and aim; offsets set only those; neither keeps a following shot's offsets and gives any other shot `behind` |
 | `throws` | `shot`, `throws`, `throw_speed?` (only with `true`; 0 or 0.25-4; omitted keeps the shot's) | Fly with the followed player's projectiles (`follow` / `mount` only) |
 | `orbit` | `shot`, `center` (a slot, or `"here"`: the sender's free-camera position), `radius?` (0.1-100), `period?` (0.1-600 in magnitude), `height?` (+/-50) | Orbit, phase 0 now, looking at the center; omitted numbers keep the shot's |
+| `orbit_set` | `shot`, at least one of `radius` (0.1-100), `period` (0.1-600 in magnitude), or `height` (+/-50) | Update the supplied numbers on an existing orbit, keeping its current center, aim, and phase origin. |
 | `aim` | `shot`, `aim`: `path`; `slot` with `slot`; `heading` with `pitch?` (+/-88; omitted keeps the shot's); `view` with `reverse`; `here` (the sender's free-camera eye); `object` (the pickup or projectile nearest the sender's crosshair within 30 m) | Set the aim |
 | `path_display` | `on` | Switch the in-game path display |
 | `script_add` | `target` | A script step at the current position (replaces a step at the same time) |

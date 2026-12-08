@@ -1,0 +1,7 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-ca53d770",
+  "action": "orbit_set",
+  "shot": "orbit-a",
+  "period": -12
+}

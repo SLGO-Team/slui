@@ -6,11 +6,12 @@ import {
   cameraAim, cameraCreate, cameraDelete, cameraFollow, cameraFollowOffsets, cameraKeyAdd, cameraKeyClear, cameraKeyCopy, cameraKeyCut, cameraKeyDelete,
   cameraKeyGoto, cameraKeyInterp, cameraKeySetHere, cameraKeySetNow, cameraKeySpeed, cameraKeyValue, cameraLeaveView, cameraOrbit, cameraPathDisplay,
   cameraPreview, cameraRename, cameraScriptAdd, cameraScriptClear, cameraScriptDelete, cameraScriptDirect, cameraScriptPreview, cameraScriptSetNow,
-  cameraScriptSetTarget, cameraScriptSetTime, cameraSelect, cameraThrows, cameraView,
+  cameraScriptSetTarget, cameraScriptSetTime, cameraSelect, cameraSetOrbit, cameraSetPath, cameraThrows, cameraView,
 } from "../src/features/replay/camera/commands.ts";
 import {
   CAMERA_KEY_COLORS, cameraAimLabel, cameraAimOptions, cameraAimValue, cameraRadarPath, cameraTargetSlot, cameraTimelineMarks, clampField, clampOrbitPeriod,
-  formatKeyTime, KEY_FIELDS, parseKeyTime, sameScriptTarget, scriptAddTarget, scriptCurrentIndex, scriptFineSteps, scriptTargetKey, scriptTimelineMarks,
+  FOLLOW_PRESETS, formatKeyTime, KEY_FIELDS, MOUNT_PRESETS, parseKeyTime, sameScriptTarget, scriptAddTarget, scriptCurrentIndex, scriptFineSteps,
+  scriptTargetKey, scriptTimelineMarks,
   selectCameraPanel, selectScriptPanel, shotTargetSlot, shotUsesTarget, validateShotName,
 } from "../src/features/replay/camera/model.ts";
 
@@ -65,6 +66,9 @@ assert.deepEqual([path, follow, mount, orbit].map(shotTargetSlot), [null, 2, 2, 
 assert.deepEqual([path, follow, orbit].map(shotUsesTarget), [false, true, true]);
 assert.equal(cameraTargetSlot(follow, 0, [5]), 2, "the shot's own player first");
 assert.equal(cameraTargetSlot(path, 3, [5]), 3, "then the first-person target");
+const limitedRoster = Array.from({ length: 64 }, (_, slot) => slot);
+const targetOutsideRoster = { ...follow, position: { ...follow.position, slot: 77 } };
+assert.equal(cameraTargetSlot(targetOutsideRoster, 3, limitedRoster), 77, "a capped roster must not change the shot's target");
 assert.equal(cameraTargetSlot(path, null, [5, 6]), 5, "then the first recorded player");
 assert.equal(cameraTargetSlot(null, null, []), null);
 assert.deepEqual(validateShotName(camera, "cam1", " cam9 "), { ok: true, name: "cam9" });
@@ -99,13 +103,15 @@ assert.equal(clampOrbitPeriod(-1200), -600);
 
 // Every constructor builds a command parseCommand accepts.
 const commands = [
-  cameraCreate("path"), cameraCreate("orbit"), cameraSelect("cam1"), cameraRename("cam1", "intro"), cameraDelete("cam1"), cameraView("cam1"),
+  cameraCreate("path"), cameraCreate("orbit"), cameraSelect("cam1"), cameraSetPath("cam1"), cameraRename("cam1", "intro"), cameraDelete("cam1"), cameraView("cam1"),
   cameraLeaveView(), cameraPreview("cam1"), cameraPathDisplay(false), cameraKeyAdd("cam1"), cameraKeyAdd("cam1", "hold", true),
   cameraKeyGoto("cam1", 0), cameraKeySetHere("cam1", 1), cameraKeySetNow("cam1", 1), cameraKeyCopy("cam1", 2), cameraKeyDelete("cam1", 2),
   cameraKeyClear("cam1"), cameraKeyInterp("cam1", 0, "linear"), cameraKeyCut("cam1", 0, true), cameraKeySpeed("cam1", 0, 0.5), cameraKeySpeed("cam1", 0, null),
-  cameraKeyValue("cam1", 0, "x", -12.5), cameraKeyValue("cam1", 0, "at_ms", 61_000.6), cameraFollow("kestrel", 2), cameraFollow("kestrel", 2, "gun"),
+  cameraKeyValue("cam1", 0, "x", -12.5), cameraKeyValue("cam1", 0, "at_ms", 61_000.6), cameraFollow("kestrel", 2),
+  ...[...FOLLOW_PRESETS, ...MOUNT_PRESETS].map((preset) => cameraFollow("kestrel", 2, preset)),
   cameraFollowOffsets("kestrel", 2, 1.4, 0.1, -0.55), cameraThrows("kestrel", true), cameraThrows("kestrel", true, 0), cameraThrows("kestrel", true, 0.5),
   cameraThrows("kestrel", false), cameraOrbit("orbit-a", 1), cameraOrbit("orbit-a", 1, { radius: 6, period: -12 }), cameraOrbit("orbit-a", "here"),
+  cameraSetOrbit("orbit-a", { radius: 0.1 }), cameraSetOrbit("orbit-a", { period: -0.1 }), cameraSetOrbit("orbit-a", { height: 50 }),
   ...["path", "slot", "object", "here", "heading", "view", "view_back"].map((aim) => cameraAim("cam1", aim, 3)), cameraAim("kestrel", "heading", null, -8),
   cameraScriptAdd({ kind: "shot", shot: "cam1" }), cameraScriptAdd({ kind: "player", slot: 2 }), cameraScriptAdd({ kind: "free" }), cameraScriptSetNow(1),
   cameraScriptSetTime(0, 65_500.4), cameraScriptSetTarget(2, { kind: "free" }), cameraScriptDelete(3), cameraScriptClear(), cameraScriptDirect(true),

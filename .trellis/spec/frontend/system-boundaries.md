@@ -473,6 +473,27 @@ instead of a match; the same session, sidecar and HUD features serve it.
   from its own clock and switches `directing`. A pov command from the bar stops the script for the viewer, so the
   next-kill jump does not spectate while directing; SLUI's highlight jumps only seek and keep it.
 
+#### Camera type and parameter edits
+
+- **Scope**. The camera panel edits the shot named in the latest `replay.camera` snapshot. The plugin owns shot
+  identity, persistence, and publication through the sidecar.
+- **Signatures**. `command.replay.camera` carries `{ action: "set_path", shot }` or
+  `{ action: "orbit_set", shot, radius?, period?, height? }`.
+- **Contracts**. `set_path` restores keyframe aim and retains stored keys and script references. `orbit_set`
+  applies only the supplied numbers and keeps the orbit's center, aim, phase origin, and smoothing. Apply a
+  follow preset with its recorded slot in the same `follow` command. A recorded player can be a camera target
+  while absent from the current frame.
+- **Validation**. The orbit patch requires at least one number. Radius is 0.1–100 m, period magnitude is
+  0.1–600 s, and height is ±50 m. The plugin rejects the whole patch on a validation failure or a non-orbit shot.
+  Both commands require a named shot.
+- **Cases**. A path with keys can return from follow or orbit and immediately show its key list.
+  A path without keys can accept its first key from free view. An empty orbit patch or a patch with a new center
+  is malformed.
+- **Tests**. Check the command schema and parser against the fixtures. Verify path identity and keys, direct
+  preset transitions, and consecutive orbit patches against the published state in the plugin or sidecar simulator.
+- **Field edit**. Send `orbit_set` with the changed value even for a fixed-point center. Resending
+  `orbit { center: "here" }` captures the current free-camera position and starts the phase again.
+
 ### 3.0 Real backend adapters
 
 Wire formats live in `packages/protocol/v0/README.md` ("Control-plane route
