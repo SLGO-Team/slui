@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://slgo.dev/slui/protocol/v0/hud-spectating.schema.json",
   "title": "SLGO spectator panel payload (hud.spectating)",
-  "description": "The player the viewer watches in first person while not alive: balance, held item, ammo and this round's kills. One recipient per publish; sent only to clients declaring hud-spectating. Name, avatar and team come from the target's match.snapshot entry.",
+  "description": "The player the viewer watches in first person while not alive (on a replay server: the first-person target): balance, held item, ammo and this round's kills. One recipient per publish; sent only to clients declaring hud-spectating. Name, avatar and team come from the target's match.snapshot entry.",
   "type": "object",
   "additionalProperties": false,
   "required": ["target"],
@@ -44,6 +44,10 @@
               "type": "array",
               "maxItems": 64,
               "items": { "enum": ["default", "grenade", "shock"] }
+            },
+            "crosshair": {
+              "description": "Replay servers, replay-hud clients only: the native crosshair the target had (SL rules). firearm: a firearm, not aiming, no laser; other: empty hands, another item, an FPC SCP; none: aiming, laser, SCP-079. Absent: draw none.",
+              "enum": ["firearm", "other", "none"]
             }
           }
         }

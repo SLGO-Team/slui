@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://slgo.dev/slui/protocol/v0/replay-hud.schema.json",
+  "title": "SLGO replay HUD settings (replay.hud)",
+  "description": "One viewer's replay HUD settings; one recipient per publish, cached and replayed after the baseline; sent only to clients declaring replay-hud. Rule the schema cannot express (parseReplayHud): hidden has no duplicates.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "hidden",
+    "killfeed",
+    "crosshair",
+    "hitmarker",
+    "pov_hud"
+  ],
+  "properties": {
+    "hidden": {
+      "description": "Components the viewer hides. bar hides the replay bar once when it becomes hidden.",
+      "type": "array",
+      "maxItems": 9,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "top",
+          "bottom",
+          "killfeed",
+          "radar",
+          "messages",
+          "winpanel",
+          "chat",
+          "fade",
+          "bar"
+        ]
+      }
+    },
+    "killfeed": {
+      "description": "all entries, or only those whose killer, victim or assister is the first-person target.",
+      "enum": [
+        "all",
+        "self"
+      ]
+    },
+    "crosshair": {
+      "description": "Draw the substitute crosshair in first person.",
+      "type": "boolean"
+    },
+    "hitmarker": {
+      "description": "Draw the substitute hit marker in first person.",
+      "type": "boolean"
+    },
+    "pov_hud": {
+      "description": "First-person HUD: as the watched player saw it, or the spectator style.",
+      "enum": [
+        "player",
+        "spectator"
+      ]
+    }
+  }
+}

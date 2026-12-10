@@ -1,0 +1,7 @@
+{
+  "kind": "command.replay.hud",
+  "command_id": "replay-hud-component-1",
+  "action": "component",
+  "component": "radar",
+  "visible": false
+}

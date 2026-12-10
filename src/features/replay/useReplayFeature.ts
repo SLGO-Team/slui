@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { endsMatch, type ConnectionStatus, type ReplayCommand, type SlgoEvent } from "../../contracts";
+import { endsMatch, type ConnectionStatus, type ReplayCommand, type ReplayHudSettings, type SlgoEvent } from "../../contracts";
 import { overlayClock } from "../../shared/clock";
 import type { HudTime } from "../../shared/hudTime";
 import { anchorHudClock, hudClockRate, hudTimeAt, WALL_HUD_CLOCK, type HudClock } from "./clock";
@@ -85,9 +85,12 @@ export function useReplayFeature() {
     }
   }, [apply, setHudClock]);
 
-  /** Records a command about to be sent (busy state, timeout, the seek target the playhead shows). */
-  const beginCommand = useCallback((command: ReplayCommand, seekMs: number | null = null, sentAtMs = Date.now()) => {
-    apply({ type: "command", command, label: replayCommandLabel(command), sentAtMs, seekMs });
+  /**
+   * Records a command about to be sent (busy state, timeout, the seek target the playhead shows, the HUD settings a
+   * HUD command leads to).
+   */
+  const beginCommand = useCallback((command: ReplayCommand, seekMs: number | null = null, hud: ReplayHudSettings | null = null, sentAtMs = Date.now()) => {
+    apply({ type: "command", command, label: replayCommandLabel(command), sentAtMs, seekMs, hud });
   }, [apply]);
   const sendFailed = useCallback((commandId: string, reason: string) => {
     apply({ type: "send-failed", commandId, reason, atMs: Date.now() });

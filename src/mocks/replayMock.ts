@@ -1,7 +1,10 @@
 import {
   advanceReplayPosition,
   MAX_REPLAY_PIN_REASON_LENGTH,
+  DEFAULT_REPLAY_HUD_SETTINGS,
+  REPLAY_HUD_PRESET_SETTINGS,
   type CommandResult,
+  type HudHitmarker,
   type HudKillKind,
   type HudSpectatingSnapshot,
   type MatchSnapshot,
@@ -10,6 +13,7 @@ import {
   type ReplayCatalogQuery,
   type ReplayCommand,
   type ReplayDemo,
+  type ReplayHudSettings,
   type ReplayPlayback,
   type ReplayRoundMark,
   type ReplayState,
@@ -128,7 +132,9 @@ function buildCatalog(): ReplayCatalogEntry[] {
 /** The players each catalog entry "has" (for the player filter): two of the mock names plus a SteamID. */
 const entryPlayers = (index: number) => [MOCK_NAMES[index % MOCK_NAMES.length], MOCK_NAMES[(index + 2) % MOCK_NAMES.length], `7656119800000000${index % 10}`];
 
-type Emit = (type: "replay.state" | "replay.catalog" | "match.snapshot" | "hud.spectating" | "command.result", payload: unknown) => void;
+type Emit = (type: "replay.state" | "replay.catalog" | "match.snapshot" | "hud.spectating" | "replay.hud" | "hud.hitmarker" | "command.result", payload: unknown) => void;
+/** A first-person viewer with the hit marker on gets a mock hit this often while playing. */
+const MOCK_HIT_INTERVAL_MS = 1_500;
 type Clock = { now(): number; later(callback: () => void, ms: number): void };
 
 export class MockReplayServer {
@@ -137,6 +143,10 @@ export class MockReplayServer {
   /** Wall time `playback` was taken at. */
   private anchoredAt = 0;
   private povSlot: number | null = null;
+  /** The viewer's replay HUD settings (the plugin keeps them per viewer; task 12-04-replay-hud-visibility). */
+  private hud: ReplayHudSettings = DEFAULT_REPLAY_HUD_SETTINGS;
+  private lastHitAt = -Infinity;
+  private hits = 0;
   private loading: { match_id: string } | null = null;
   private loadError: { match_id: string; reason: string } | null = null;
   private readonly catalog = buildCatalog();
@@ -233,12 +243,24 @@ export class MockReplayServer {
       item_name: scp ? "SCP-939" : "E-11-SR",
       ammo: scp ? null : { clip: 40 - (Math.floor(position / 1_000) % 30), clip_max: 40, reserve: 120, reserve_icon: "bullet" },
       round_kills: roundKills,
+      // SL's crosshair rules (the plugin's): a firearm draws it unless aiming; an SCP its default one.
+      crosshair: scp ? "other" : Math.floor(position / 4_000) % 4 === 3 ? "none" : "firearm",
     } };
+  }
+
+  /** A mock hit of the first-person target while playing (the plugin forwards the recorded HitmarkerMessage). */
+  hitmarker(): HudHitmarker | null {
+    const now = this.clock.now();
+    if (!this.hud.hitmarker || !this.playing() || this.spectating().target === null || now - this.lastHitAt < MOCK_HIT_INTERVAL_MS) return null;
+    this.lastHitAt = now;
+    this.hits += 1;
+    return this.hits % 5 === 0 ? { kind: "blocked", size: 1 } : { kind: "regular", size: [1, 1.27, 0.85][this.hits % 3]! };
   }
 
   /** Replays the current state (connect, and every 5 s while playing like the plugin) followed by the HUD. */
   publish(emit: Emit) {
     emit("replay.state", this.state());
+    emit("replay.hud", this.hud);
     const snapshot = this.matchSnapshot();
     if (snapshot) emit("match.snapshot", snapshot);
     emit("hud.spectating", this.spectating());
@@ -306,6 +328,25 @@ export class MockReplayServer {
       }
       case "command.replay.control":
         return this.control(command, changed, result);
+      case "command.replay.hud": {
+        const hud = this.hud;
+        switch (command.action) {
+          case "preset": this.hud = { ...hud, ...REPLAY_HUD_PRESET_SETTINGS[command.preset], hidden: [...REPLAY_HUD_PRESET_SETTINGS[command.preset].hidden] }; break;
+          case "component": {
+            const hidden = hud.hidden.filter((component) => component !== command.component);
+            this.hud = { ...hud, hidden: command.visible ? hidden : [...hidden, command.component] };
+            break;
+          }
+          case "killfeed": this.hud = { ...hud, killfeed: command.filter }; break;
+          case "crosshair": this.hud = { ...hud, crosshair: command.on }; break;
+          case "hitmarker": this.hud = { ...hud, hitmarker: command.on }; break;
+          case "pov_hud": this.hud = { ...hud, pov_hud: command.mode }; break;
+        }
+        emit("replay.hud", this.hud);
+        return result("accepted");
+      }
+      default:
+        return result("rejected", "mock 不支持该命令");
     }
   }
 

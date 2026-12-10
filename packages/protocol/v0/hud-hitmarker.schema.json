@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://slgo.dev/slui/protocol/v0/hud-hitmarker.schema.json",
+  "title": "SLGO hit marker (hud.hitmarker)",
+  "description": "The player the recipient watches in first person hit someone (native SL HitmarkerMessage). One recipient per publish, not cached, not replayed; replay servers send it to replay-hud clients whose hit marker setting is on.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "size"
+  ],
+  "properties": {
+    "kind": {
+      "description": "Native HitmarkerType Regular / Blocked.",
+      "enum": [
+        "regular",
+        "blocked"
+      ]
+    },
+    "size": {
+      "description": "Native size multiplier (grows with damage), two decimals.",
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 2.55
+    }
+  }
+}

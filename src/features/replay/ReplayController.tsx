@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import type { ReplayCommand, ReplayDemo, Role } from "../../contracts";
+import { matchReplayHudPreset, REPLAY_HUD_COMPONENTS, REPLAY_HUD_PRESETS, type ReplayCommand, type ReplayDemo, type ReplayHudAction, type ReplayHudSettings, type Role } from "../../contracts";
 import { useBackdropRef } from "../../platform/backdrop.ts";
 import { useOverlayVisible } from "../../platform/overlayVisibility.ts";
 import { useOverlayScale } from "../../shared/overlay.ts";
@@ -31,6 +31,7 @@ import {
 import type { ReplayHighlights } from "./useReplayHighlights.ts";
 import type { CameraTimelineMarks, ScriptFineStep } from "./camera/model.ts";
 import { formatDemoTime, formatSpeedLabel, REPLAY_SPEED_STOP_NORMAL, REPLAY_SPEED_STOPS, REPLAY_TEXT, speedStopFor } from "./presentation.ts";
+import { REPLAY_HUD_COMPONENT_NAMES, REPLAY_HUD_PRESET_NAMES, REPLAY_HUD_TEXT } from "../replayhud/presentation.ts";
 import "./ReplayController.css";
 
 // A manual React recreation of CS2's demo controller (panorama/layout/hud/huddemocontroller.xml / .css / .js, the
@@ -81,6 +82,12 @@ export type ReplayControllerProps = {
   scriptPage?: boolean;
   /** Jumps to script step `index` like a click on the panel's step row. */
   onGotoScriptStep?(index: number): void;
+  /**
+   * The replay HUD settings shown (task 12-04-replay-hud-visibility); null when the plugin sends none (an older one):
+   * no HUD button then.
+   */
+  hudSettings?: ReplayHudSettings | null;
+  onHudAction?(action: ReplayHudAction): void;
   /** The viewer follows the camera script: the next-kill jump seeks only and leaves the point of view to the script. */
   directing?: boolean;
 };
@@ -97,7 +104,7 @@ const HINT_MS = 3_000;
 type Tooltip = { text: string; x: number; y: number };
 type TipHandlers = { onMouseEnter(event: ReactMouseEvent<HTMLElement>): void; onMouseLeave(): void };
 const PLAY_TIP = "play";
-type Popup = "players" | "round" | null;
+type Popup = "players" | "round" | "hud" | null;
 
 /** The element's box in canvas units (the canvas is scaled by the overlay scale). */
 function canvasBox(element: Element, canvas: HTMLElement | null, scale: number) {
@@ -107,7 +114,7 @@ function canvasBox(element: Element, canvas: HTMLElement | null, scale: number) 
 }
 
 export const ReplayController = memo(function ReplayController({ mode, interactive, keyboard, onNeedKeyboard, replay, hud, catalogOpen, highlights, commandWaitMs, onCommand, onToggleCatalog, onRelease, idleHint = null, cameraMarks = null, cameraKeys = null, onGotoCameraKey, fineOpen = false, onToggleFine,
-  scriptMarks = null, scriptSteps = null, scriptPage = false, onGotoScriptStep, directing = false }: ReplayControllerProps) {
+  scriptMarks = null, scriptSteps = null, scriptPage = false, onGotoScriptStep, directing = false, hudSettings = null, onHudAction }: ReplayControllerProps) {
   const scale = useOverlayScale();
   const visible = useOverlayVisible();
   const full = mode === "full";
@@ -508,6 +515,9 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
               ) : null}
             </div>
           ) : null}
+          {operable && popup.kind === "hud" && hudSettings && onHudAction ? (
+            <HudMenu settings={hudSettings} left={popup.left} onAction={onHudAction} />
+          ) : null}
           {fineShown && demo ? (
             <ReplayFineRuler ref={fineRef} rootRef={fineRootRef} durationMs={demo.duration_ms} scale={scale} keys={cameraKeys} steps={scriptSteps} operable={operable}
               shownMs={shownMs} onScrub={(positionMs) => seek("to", positionMs)}
@@ -662,6 +672,16 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
                   {...tip(REPLAY_TEXT.tooltip.catalog)} onClick={onToggleCatalog}>
                   <span className="replay-icon replay-icon--list" />
                 </button>
+                {hudSettings && onHudAction ? (
+                  <button type="button" className="replay-interactive replay-hud-button" data-active={popup.kind === "hud" || undefined} aria-label={REPLAY_HUD_TEXT.tooltip}
+                    aria-expanded={popup.kind === "hud"} {...tip(REPLAY_HUD_TEXT.tooltip)}
+                    onClick={(event) => {
+                      if (popup.kind === "hud") return setPopup({ kind: null, left: 0 });
+                      const box = canvasBox(event.currentTarget, canvasRef.current, scale);
+                      setPopup({ kind: "hud", left: Math.max(0, box.left + box.width - HUD_MENU_WIDTH) });
+                      setTooltip(null);
+                    }}>{REPLAY_HUD_TEXT.button}</button>
+                ) : null}
                 <button type="button" className="replay-interactive replay-end" data-armed={quitArmed || undefined} disabled={noDemo}
                   {...tip(REPLAY_TEXT.tooltip.endPlaybackAll)} onClick={quit}>
                   {quitArmed ? REPLAY_TEXT.quitConfirm : REPLAY_TEXT.quit}
@@ -679,6 +699,47 @@ export const ReplayController = memo(function ReplayController({ mode, interacti
     </section>
   );
 });
+
+/** The HUD menu's width (design px); it opens right-aligned with its button. */
+const HUD_MENU_WIDTH = 440;
+
+/**
+ * The replay HUD settings menu (task 12-04-replay-hud-visibility, design §4.7): presets, per-component display, the
+ * killfeed filter, the substitute crosshair and hit marker, the first-person HUD style. Each click is one
+ * `command.replay.hud`; the menu stays open.
+ */
+function HudMenu({ settings, left, onAction }: { settings: ReplayHudSettings; left: number; onAction(action: ReplayHudAction): void }) {
+  const preset = matchReplayHudPreset(settings);
+  const hidden = new Set(settings.hidden);
+  const entry = (key: string, label: string, checked: boolean, action: ReplayHudAction, radio = false) => (
+    <button key={key} type="button" className="replay-popup__entry replay-hud-menu__entry" role={radio ? "menuitemradio" : "menuitemcheckbox"}
+      aria-checked={checked} data-checked={checked || undefined} onClick={() => onAction(action)}>
+      <span className="replay-hud-menu__check" aria-hidden="true" />{label}
+    </button>
+  );
+  return (
+    <div className="replay-popup replay-hud-menu" data-hit-region role="menu" aria-label={REPLAY_HUD_TEXT.tooltip} style={{ left, width: HUD_MENU_WIDTH }}>
+      <div className="replay-hud-menu__column">
+        <div className="replay-hud-menu__title">{REPLAY_HUD_TEXT.presets}{preset === null ? `（${REPLAY_HUD_TEXT.custom}）` : ""}</div>
+        {REPLAY_HUD_PRESETS.map((name) => entry(`preset-${name}`, REPLAY_HUD_PRESET_NAMES[name], preset === name, { action: "preset", preset: name }, true))}
+        <div className="replay-hud-menu__title">{REPLAY_HUD_TEXT.killfeed}</div>
+        {entry("killfeed-all", REPLAY_HUD_TEXT.killfeedAll, settings.killfeed === "all", { action: "killfeed", filter: "all" }, true)}
+        {entry("killfeed-self", REPLAY_HUD_TEXT.killfeedSelf, settings.killfeed === "self", { action: "killfeed", filter: "self" }, true)}
+        <div className="replay-hud-menu__title">{REPLAY_HUD_TEXT.substitutes}</div>
+        {entry("crosshair", REPLAY_HUD_TEXT.crosshair, settings.crosshair, { action: "crosshair", on: !settings.crosshair })}
+        {entry("hitmarker", REPLAY_HUD_TEXT.hitmarker, settings.hitmarker, { action: "hitmarker", on: !settings.hitmarker })}
+        <div className="replay-hud-menu__title">{REPLAY_HUD_TEXT.pov}</div>
+        {entry("pov-player", REPLAY_HUD_TEXT.povPlayer, settings.pov_hud === "player", { action: "pov_hud", mode: "player" }, true)}
+        {entry("pov-spectator", REPLAY_HUD_TEXT.povSpectator, settings.pov_hud === "spectator", { action: "pov_hud", mode: "spectator" }, true)}
+      </div>
+      <div className="replay-hud-menu__column">
+        <div className="replay-hud-menu__title">{REPLAY_HUD_TEXT.components}</div>
+        {REPLAY_HUD_COMPONENTS.map((component) => entry(`component-${component}`, REPLAY_HUD_COMPONENT_NAMES[component], !hidden.has(component),
+          { action: "component", component, visible: hidden.has(component) }))}
+      </div>
+    </div>
+  );
+}
 
 /** The typed-time field (R5): `mm:ss.fff` selected on open; Enter submits, Esc or leaving it cancels. */
 function TimeField({ initial, onSubmit, onCancel }: { initial: string; onSubmit(text: string): void; onCancel(): void }) {

@@ -1,0 +1,7 @@
+{
+  "kind": "command.replay.camera",
+  "command_id": "replay-cam-script-set-hud-1",
+  "action": "script_set_hud",
+  "index": 2,
+  "preset": "film-pov"
+}

@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "frontend spec"}
+{"file": ".trellis/spec/frontend/cs2-visual-replication.md", "reason": "section 17: replay bar, popup and camera panel language"}
+{"file": ".trellis/spec/frontend/system-boundaries.md", "reason": "replay.hud ownership; plugin decides crosshair and presets"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "replay model state"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "new overlay components"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "protocol parsing"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "frontend spec"}

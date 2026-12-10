@@ -19,7 +19,7 @@
     "directing": { "description": "This viewer follows the script (their own switch, not saved).", "type": "boolean" }
   },
   "$defs": {
-    "scriptStep": { "type": "object", "additionalProperties": false, "required": ["at_ms", "target"], "properties": { "at_ms": { "$ref": "#/$defs/ms" }, "target": { "$ref": "#/$defs/scriptTarget" } } },
+    "scriptStep": { "type": "object", "additionalProperties": false, "required": ["at_ms", "target"], "properties": { "at_ms": { "$ref": "#/$defs/ms" }, "target": { "$ref": "#/$defs/scriptTarget" }, "hud": { "description": "replay-hud clients only: the replay HUD preset applied to the viewers following the script when they reach this step; absent = the HUD is left alone.", "enum": ["all", "none", "killfeed", "film-pov"] } } },
     "scriptTarget": {
       "description": "A shot (camera view), a recorded player's first person, or the free camera.",
       "oneOf": [

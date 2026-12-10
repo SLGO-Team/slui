@@ -9,6 +9,7 @@ import {
   type ReplayCommand,
   type ReplayControlCommand,
   type ReplayDemo,
+  type ReplayHudSettings,
   type ReplayState,
   type ReplayTimeline,
   type Role,
@@ -19,7 +20,7 @@ import type { RoundHudViewModel } from "../hud/model.ts";
 
 /** The events replayReducer reads; App dispatches no others to it (each dispatch re-renders App). */
 export const REPLAY_EVENT_TYPES: ReadonlySet<SlgoEvent["type"]> = new Set<SlgoEvent["type"]>([
-  "sidecar.baseline", "replay.state", "replay.catalog", "replay.camera", "command.result",
+  "sidecar.baseline", "replay.state", "replay.catalog", "replay.camera", "replay.hud", "command.result",
 ]);
 
 /** A replay command without a result after this long is dropped with a notice (the sidecar answers within 5 s). */
@@ -56,6 +57,13 @@ export type ReplayFeatureState = {
   current: ReplayCurrent | null;
   /** The latest `replay.camera` of this connection (the camera panel reads it); null before the first. */
   camera: ReplayCamera | null;
+  /** The latest `replay.hud` of this connection; null before the first (an older plugin sends none: defaults apply). */
+  hud: ReplayHudSettings | null;
+  /**
+   * HUD settings the menu changed and the plugin has not answered yet: shown at once (optimistic), dropped when every
+   * such command is answered (a rejection reverts to `hud`).
+   */
+  pendingHud: { settings: ReplayHudSettings; ids: readonly string[] } | null;
   catalog: {
     /** The catalog command whose page is awaited or shown; pages of older queries are dropped. */
     commandId: string | null;
@@ -94,6 +102,8 @@ export const initialReplayState: ReplayFeatureState = {
   connectionStatus: "signed-out",
   current: null,
   camera: null,
+  hud: null,
+  pendingHud: null,
   catalog: { commandId: null, page: null, rejected: null, filters: EMPTY_CATALOG_FILTERS, revision: 0 },
   pending: {},
   notice: null,
@@ -104,8 +114,11 @@ export const initialReplayState: ReplayFeatureState = {
 export type ReplayAction =
   | { type: "connection"; status: ConnectionStatus }
   | { type: "event"; event: SlgoEvent; receivedAtMs: number }
-  /** A command about to be sent; `seekMs` is the position a seek aims at (the playhead shows it until answered). */
-  | { type: "command"; command: ReplayCommand; label: string; sentAtMs: number; seekMs?: number | null }
+  /**
+   * A command about to be sent; `seekMs` is the position a seek aims at (the playhead shows it until answered);
+   * `hud` the HUD settings a `command.replay.hud` leads to (shown until answered).
+   */
+  | { type: "command"; command: ReplayCommand; label: string; sentAtMs: number; seekMs?: number | null; hud?: ReplayHudSettings | null }
   /** The send itself failed (no session): resolves the pending command locally. */
   | { type: "send-failed"; commandId: string; reason: string; atMs: number }
   | { type: "tick"; nowMs: number }
@@ -146,6 +159,11 @@ function resolve(state: ReplayFeatureState, result: CommandResult, atMs: number)
   const next: ReplayFeatureState = { ...state, pending: without(state.pending, result.command_id) };
   const ok = result.status === "accepted" || result.status === "duplicate";
   if (pending.kind === "command.replay.control" && !ok) next.pendingSeekMs = null;
+  const hud = state.pendingHud;
+  if (hud?.ids.includes(result.command_id)) {
+    const ids = hud.ids.filter((id) => id !== result.command_id);
+    next.pendingHud = !ok || ids.length === 0 ? null : { ...hud, ids };
+  }
   const playback = state.pendingPlayback;
   if (playback?.ids.includes(result.command_id)) {
     const ids = playback.ids.filter((id) => id !== result.command_id);
@@ -184,6 +202,9 @@ export function replayReducer(state: ReplayFeatureState, action: ReplayAction): 
       if (command.kind === "command.replay.catalog") next.catalog = { ...state.catalog, commandId: command.command_id, rejected: null };
       if (action.seekMs != null) next.pendingSeekMs = action.seekMs;
       if (command.kind === "command.replay.control") next.pendingPlayback = optimisticPlayback(state, command, sentAtMs, action.seekMs ?? null);
+      if (command.kind === "command.replay.hud" && action.hud) {
+        next.pendingHud = { settings: action.hud, ids: [...(state.pendingHud?.ids ?? []), command.command_id] };
+      }
       return next;
     }
     case "send-failed":
@@ -197,6 +218,7 @@ export function replayReducer(state: ReplayFeatureState, action: ReplayAction): 
         next = { ...next, pending: without(next.pending, id), notice: { text: `${pending.label}：命令无响应`, atMs: action.nowMs } };
         if (pending.kind === "command.replay.control") next.pendingSeekMs = null;
         if (next.pendingPlayback?.ids.includes(id)) next.pendingPlayback = null;
+        if (next.pendingHud?.ids.includes(id)) next.pendingHud = null;
         if (id === next.catalog.commandId && next.catalog.page?.command_id !== id) {
           next.catalog = { ...next.catalog, commandId: null, rejected: "录像列表：命令无响应" };
         }
@@ -208,7 +230,7 @@ export function replayReducer(state: ReplayFeatureState, action: ReplayAction): 
       switch (event.type) {
         // Every connection starts outside replay mode; the sidecar replays replay.state right after the baseline.
         case "sidecar.baseline":
-          return { ...state, current: null, camera: null, pending: {}, pendingSeekMs: null, pendingPlayback: null, notice: null, catalog: { ...state.catalog, commandId: null, page: null, rejected: null } };
+          return { ...state, current: null, camera: null, hud: null, pendingHud: null, pending: {}, pendingSeekMs: null, pendingPlayback: null, notice: null, catalog: { ...state.catalog, commandId: null, page: null, rejected: null } };
         case "replay.state": {
           // Still waiting for a result: keep the optimistic playback, from the position this state reports.
           const playback = state.pendingPlayback;
@@ -222,6 +244,8 @@ export function replayReducer(state: ReplayFeatureState, action: ReplayAction): 
           return { ...state, catalog: { ...state.catalog, page: event.payload, rejected: null } };
         case "replay.camera":
           return { ...state, camera: event.payload };
+        case "replay.hud":
+          return { ...state, hud: event.payload };
         case "command.result":
           return resolve(state, event.payload, receivedAtMs);
         default:
@@ -311,7 +335,9 @@ export type ReplayBarInput =
   /** Control ends without a key of its own: Escape, the foreground lost, input blocked, the session not live. */
   | { type: "release"; reason: string }
   /** Replay mode left: back to the initial state. */
-  | { type: "reset" };
+  | { type: "reset" }
+  /** The replay HUD settings hid the bar (task 12-04-replay-hud-visibility): hidden once; the display key brings it back. */
+  | { type: "hide"; reason: string };
 
 const NEXT_DISPLAY: Readonly<Record<ReplayBarDisplay, ReplayBarDisplay>> = { minimal: "full", full: "hidden", hidden: "minimal" };
 
@@ -333,6 +359,8 @@ export function replayBarStep(state: ReplayBarState, input: ReplayBarInput): { s
       return state.control ? { state: { ...state, control: false }, log: `replay control released: ${input.reason}` } : { state, log: null };
     case "reset":
       return { state: INITIAL_REPLAY_BAR, log: null };
+    case "hide":
+      return state.display === "hidden" ? { state, log: null } : { state: { display: "hidden", control: false }, log: `replay bar hidden: ${input.reason}` };
   }
 }
 

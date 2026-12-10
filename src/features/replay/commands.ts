@@ -37,6 +37,7 @@ export function replayCommandLabel(command: ReplayCommand): string {
     case "command.replay.pin": return "Pin";
     case "command.replay.unpin": return "取消 Pin";
     case "command.replay.camera": return "运镜";
+    case "command.replay.hud": return "HUD 设置";
     case "command.replay.control":
       switch (command.action) {
         case "play": return "播放";

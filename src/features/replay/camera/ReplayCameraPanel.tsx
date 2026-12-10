@@ -1,7 +1,8 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import type { ReplayCamera, ReplayCameraInterp, ReplayCameraKeyField, ReplayCameraPositionKind, ReplayCameraScriptTarget, ReplayCameraShot, ReplayCommand,
-  Role } from "../../../contracts";
+import { REPLAY_HUD_PRESETS, type ReplayCamera, type ReplayCameraInterp, type ReplayCameraKeyField, type ReplayCameraPositionKind, type ReplayCameraScriptTarget,
+  type ReplayCameraShot, type ReplayCommand, type ReplayHudPreset, type Role } from "../../../contracts";
+import { REPLAY_HUD_PRESET_NAMES, REPLAY_HUD_TEXT } from "../../replayhud/presentation.ts";
 import { useBackdropRef } from "../../../platform/backdrop.ts";
 import { useOverlayScale } from "../../../shared/overlay.ts";
 import { ROLE_COLORS } from "../../../shared/roleColors.ts";
@@ -10,7 +11,7 @@ import { replayPlayerOrder, type ReplayPlayerGroup } from "../model.ts";
 import {
   cameraAim, cameraCreate, cameraDelete, cameraFollow, cameraFollowOffsets, cameraKeyAdd, cameraKeyClear, cameraKeyCopy, cameraKeyCut, cameraKeyDelete,
   gotoCameraKey, cameraKeyInterp, cameraKeySetHere, cameraKeySetNow, cameraKeySpeed, cameraKeyValue, cameraLeaveView, cameraOrbit, cameraPathDisplay,
-  cameraPreview, cameraRename, cameraScriptAdd, cameraScriptClear, cameraScriptDelete, cameraScriptDirect, cameraScriptPreview, cameraScriptSetNow,
+  cameraPreview, cameraRename, cameraScriptAdd, cameraScriptClear, cameraScriptDelete, cameraScriptDirect, cameraScriptPreview, cameraScriptSetHud, cameraScriptSetNow,
   cameraScriptSetTarget, cameraScriptSetTime, cameraSelect, cameraSetOrbit, cameraSetPath, cameraThrows, cameraView, type CameraAimChoice,
 } from "./commands.ts";
 import {
@@ -75,6 +76,8 @@ export type ReplayCameraPanelProps = {
   /** Where playback is now (the current step), and whether it runs (the page then redraws it). */
   positionMs(): number;
   playing: boolean;
+  /** The plugin keeps replay HUD settings (it sent `replay.hud`): steps can carry a HUD preset. */
+  hudSupported?: boolean;
 };
 
 type Menu =
@@ -86,13 +89,16 @@ type Menu =
   | { kind: "key-speed"; index: number }
   | { kind: "throw-speed" }
   | { kind: "step-row"; index: number }
-  | { kind: "step-target"; index: number | null };
+  | { kind: "step-target"; index: number | null }
+  | { kind: "step-hud"; index: number };
 type MenuState = { menu: Menu; left: number; top?: number; bottom?: number } | null;
 
 const speedLabel = (speed: number | null) => speed === null || speed === 0 ? "不变" : `${speed}×`;
+/** A script step's HUD preset (task 12-04-replay-hud-visibility); none = the step leaves the HUD alone. */
+const stepHudLabel = (preset: ReplayHudPreset | undefined) => preset ? REPLAY_HUD_PRESET_NAMES[preset] : REPLAY_HUD_TEXT.stepKeep;
 
 export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durationMs, players, povSlot, selectedKeyAtMs, onSelectKey, onCommand, interactive, onNeedKeyboard,
-  raised = false, page, onPage, selectedStepAtMs, onSelectStep, positionMs, playing }: ReplayCameraPanelProps) {
+  raised = false, page, onPage, selectedStepAtMs, onSelectStep, positionMs, playing, hudSupported = false }: ReplayCameraPanelProps) {
   const scale = useOverlayScale();
   const backdrop = useBackdropRef();
   const boxRef = useRef<HTMLElement | null>(null);
@@ -353,6 +359,9 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
               <span className="replay-campanel__key-number">{row.index + 1}</span>
               <span className="replay-campanel__key-time">{row.time}</span>
               <span className="replay-campanel__script-target">{renderTarget(row.target)}</span>
+              {hudSupported && camera.script[row.index]?.hud ? (
+                <span className="replay-campanel__script-hud" title={`HUD：${stepHudLabel(camera.script[row.index]?.hud)}`}>{stepHudLabel(camera.script[row.index]?.hud)}</span>
+              ) : null}
               {row.current ? <span className="replay-campanel__script-now" aria-label="当前步" /> : null}
               <button type="button" className="replay-campanel__more" aria-label="步骤菜单" disabled={view.loading} data-menu-anchor
                 onClick={(event) => { event.stopPropagation(); onSelectStep(row.atMs); openMenu({ kind: "step-row", index: row.index }, event.currentTarget); }}>
@@ -383,6 +392,17 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
                   <span className="replay-campanel__chevron" aria-hidden="true" />
                 </button>
               </div>
+              {hudSupported ? (
+                <div className="replay-campanel__field replay-campanel__script-target-field">
+                  <span className="replay-campanel__field-label">HUD</span>
+                  <button type="button" className="replay-campanel__select" disabled={view.loading} data-menu-anchor
+                    title="跟随脚本的人切到这一步时套用的 HUD 预设"
+                    onClick={(event) => openMenu({ kind: "step-hud", index: selectedStep.index }, event.currentTarget)}>
+                    <span>{stepHudLabel(camera.script[selectedStep.index]?.hud)}</span>
+                    <span className="replay-campanel__chevron" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
             </>}
           </div>
           <footer className="replay-campanel__footer">
@@ -595,6 +615,11 @@ export const ReplayCameraPanel = memo(function ReplayCameraPanel({ camera, durat
           <div key="sep-2" className="replay-campanel-menu__separator" />,
           option({ kind: "free" }, "自由视角"),
         ];
+      }
+      case "step-hud": {
+        const current = camera.script[open.index]?.hud ?? null;
+        return [null, ...REPLAY_HUD_PRESETS].map((preset) => entry(stepHudLabel(preset ?? undefined), () => send(cameraScriptSetHud(open.index, preset)),
+          { key: preset ?? "keep", on: preset === current }));
       }
       case "throw-speed": {
         if (!shot || !following) return null;
