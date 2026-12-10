@@ -75,13 +75,13 @@
 }
 
 .killfeed__notice--timed {
-  animation: killfeed-fade 1000ms ease-out var(--killfeed-fade-delay, 0ms) forwards;
+  animation: killfeed-fade var(--killfeed-fade-duration, 1000ms) ease-out var(--killfeed-fade-delay, 0ms) forwards;
 }
 
 .killfeed__notice--timed.killfeed__notice--enter {
   animation:
     killfeed-enter 200ms ease-out both,
-    killfeed-fade 1000ms ease-out var(--killfeed-fade-delay, 0ms) forwards;
+    killfeed-fade var(--killfeed-fade-duration, 1000ms) ease-out var(--killfeed-fade-delay, 0ms) forwards;
 }
 
 @keyframes killfeed-enter {

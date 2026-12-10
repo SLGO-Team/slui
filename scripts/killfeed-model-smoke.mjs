@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { HUD_KILLFEED_ASSIST_KINDS, HUD_KILLFEED_WEAPONS, parseHudKillfeed } from "../packages/protocol/src/index.ts";
 import { createHudSceneFrame, hudSceneLoopMs } from "../src/mocks/hudScenes.ts";
 import { ROLE_COLORS } from "../src/shared/roleColors.ts";
-import { initialKillfeedState, KILLFEED_FADE_MS, killfeedReducer, sameKillfeedTime, selectKillfeed } from "../src/features/killfeed/model.ts";
+import { initialKillfeedState, KILLFEED_ENTER_MS, KILLFEED_FADE_MS, killfeedNoticeTiming, killfeedReducer, sameKillfeedTime, selectKillfeed } from "../src/features/killfeed/model.ts";
 import {
   KILLFEED_ASSIST_ICONS,
   KILLFEED_BLIND_ICON,
@@ -193,6 +193,44 @@ const event = (value, receivedAtMs) => ({ type: "event", event: value, receivedA
   }
   const ntf = createHudSceneFrame("killfeed-modifiers", "ntf", 3_000, 1).killfeed.entries;
   assert.ok(ntf.some((entry) => entry.attacker_blind && entry.assist_kind && entry.headshot), "blind + assist icon + headshot");
+}
+
+{
+  // Notice timing runs on the HUD clock. On a demo replay server HUD time is recording time, behind the wall clock by
+  // every second the clock stood still (idle, loading, paused): timing a notice against Date.now() mounted every one of
+  // them already faded out, so the replay server never showed the killfeed.
+  const wallMs = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const hudMs = wallMs - 90_000; // The replay stood still for 90 s before this kill.
+  let state = killfeedReducer(initialKillfeedState, event(baseline(), hudMs));
+  state = killfeedReducer(state, event(feed(kill("killfeed-1-0", { visible_remaining_ms: 5_000 })), hudMs));
+  const [view] = selectKillfeed(state, hudMs);
+  assert.ok(view, "selected at HUD time");
+
+  const playing = killfeedNoticeTiming(view, hudMs, 1);
+  assert.equal(playing.fadeDelayMs, 5_000, "fades 5 s after it arrived, whatever the wall clock says");
+  assert.equal(playing.fadeDurationMs, KILLFEED_FADE_MS);
+  assert.equal(playing.paused, false);
+  assert.equal(playing.entering, true, "a fresh notice fades in");
+  assert.ok(view.fadeAtMs - wallMs < -KILLFEED_FADE_MS, "the old wall-clock delay had it fully faded at mount");
+
+  const later = killfeedNoticeTiming(view, hudMs + 3_000, 1);
+  assert.equal(later.fadeDelayMs, 2_000, "re-mounted part-way: the rest of its time");
+  assert.equal(later.entering, false, `mounted ${KILLFEED_ENTER_MS} ms or more after it arrived: no fade-in`);
+
+  const fast = killfeedNoticeTiming(view, hudMs + 1_000, 4);
+  assert.equal(fast.fadeDelayMs, 1_000, "4x: 4 s of recording time in 1 s");
+  assert.equal(fast.fadeDurationMs, KILLFEED_FADE_MS / 4);
+
+  const paused = killfeedNoticeTiming(view, hudMs, 0);
+  assert.equal(paused.paused, true, "a paused replay holds the fade");
+  assert.equal(paused.entering, false, "and shows the notice instead of holding it transparent");
+  assert.equal(paused.fadeDelayMs, 5_000);
+
+  const fading = killfeedNoticeTiming(view, hudMs + 5_400, 1);
+  assert.equal(fading.fadeDelayMs, -400, "part-way through its fade-out");
+
+  // A match server: HUD time is the wall clock, so the timing is the old one.
+  assert.equal(killfeedNoticeTiming({ fadeAtMs: wallMs + 5_000, firstSeenAtMs: wallMs }, wallMs, 1).fadeDelayMs, 5_000);
 }
 
 console.log("killfeed model smoke passed");
