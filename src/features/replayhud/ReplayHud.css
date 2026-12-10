@@ -7,11 +7,11 @@
   position: fixed;
   left: 50%;
   top: 50%;
-  /* SL's dot: about 6 px across at 1440p, bright green, no outline. */
+  /* SL's dot: about 6 px across at 1440p, white, no outline. */
   width: calc(100vh * 6 / 1440);
   height: calc(100vh * 6 / 1440);
   border-radius: 50%;
-  background: #1add16;
+  background: #ffffff;
   transform: translate(-50%, -50%);
   pointer-events: none;
   z-index: 15;
@@ -28,9 +28,9 @@
   position: fixed;
   left: 50%;
   top: 50%;
-  /* 32 units of 1080p across, times the hit's size. */
-  width: calc(100vh * 32 / 1080);
-  height: calc(100vh * 32 / 1080);
+  /* 60 units of 1080p across, times the hit's size. */
+  width: calc(100vh * 60 / 1080);
+  height: calc(100vh * 60 / 1080);
   transform: translate(-50%, -50%) scale(var(--hitmarker-scale, 1));
   pointer-events: none;
   z-index: 16;
@@ -44,12 +44,12 @@
 
 .replay-hitmarker__outline line {
   stroke: rgb(0 0 0 / 0.45);
-  stroke-width: 4;
+  stroke-width: 4.2;
 }
 
 .replay-hitmarker__strokes line {
   stroke: #ffffff;
-  stroke-width: 2;
+  stroke-width: 2.2;
 }
 
 .replay-hitmarker[data-kind="kill"] {

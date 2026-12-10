@@ -14,10 +14,13 @@ type Props = {
   active: boolean;
 };
 
-/** Four 45-degree strokes around the centre (1080p units): inner radius 7, length 7. */
+/**
+ * Four 45-degree strokes around the centre (1080p units): inner radius 15, length 11, a little smaller than SL's own
+ * X (user 2026-12-10; measured on a capture at the same hit: inner radius ~17.5, length ~13 at size 1).
+ */
 const STROKES = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, y]) => {
   const d = Math.SQRT1_2;
-  return { x1: x * 7 * d, y1: y * 7 * d, x2: x * 14 * d, y2: y * 14 * d };
+  return { x1: x * 15 * d, y1: y * 15 * d, x2: x * 26 * d, y2: y * 26 * d };
 });
 
 /**
@@ -55,7 +58,7 @@ export const ReplayHitmarker = memo(function ReplayHitmarker({ store, active }: 
   const scale = hit.kind === "kill" ? 1.3 : Math.min(MAX_SCALE, Math.max(MIN_SCALE, hit.size));
   const style = { "--hitmarker-scale": scale } as CSSProperties;
   return (
-    <svg key={hit.id} className="replay-hitmarker" data-kind={hit.kind} style={style} viewBox="-16 -16 32 32" aria-hidden="true">
+    <svg key={hit.id} className="replay-hitmarker" data-kind={hit.kind} style={style} viewBox="-30 -30 60 60" aria-hidden="true">
       <g className="replay-hitmarker__outline">
         {STROKES.map((stroke, index) => <line key={index} {...stroke} />)}
       </g>

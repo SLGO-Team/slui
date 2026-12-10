@@ -910,14 +910,15 @@ design §12 and task `11-17-demo-replay-bar-fixes` (CS2 behaviour read from the 
   at once; the popup stays open. Hidden only when the plugin never sent `replay.hud`. A camera script step's editor
   gets a 「HUD」 select (不变 / the four presets) and a step with a preset shows it as a 12px `#a0a0a0` outlined tag.
 - Substitute crosshair and hit marker (same task; filming first person with the game's HUD hidden): no CS2 source.
-  The crosshair is SL's native dot (measured on an SL capture: ~6 px across at 1440p, `#1add16`, no outline), centred,
+  The crosshair is SL's native dot (measured on an SL capture: ~6 px across at 1440p, white per the user 2026-12-10, no outline), centred,
   sized on the screen height, 100 ms opacity fade when the plugin says the target aims (SL fades it while aiming).
   CS2 has no hit marker, so the marker follows The Finals / COD / Battlefield (user, 2026-12-10): four 45° white strokes
-  (1080p units: inner radius 7, length 7, width 2, a 4-unit `#00000073` stroke under them), scaled by the hit's size
+  (1080p units: inner radius 15, length 11, width 2.2, a 4.2-unit `#00000073` stroke under them; user 2026-12-10:
+  a little smaller than SL's own X, which measures inner radius ~17.5, length ~13, width ~2.7 at size 1), scaled by the hit's size
   clamped to 0.7-1.4; a hit pops from 1.25x in 60 ms, holds to 150 ms, fades by 300 ms; a kill of the target (a fresh
   `hud.killfeed` entry with them as the killer) is `#ff3b30` at 1.3x and holds to 360 ms, fades by 610 ms, and hits do
-  not replace it; `blocked` is `#b8b8b8` without the pop. Wall time, never the replay speed. Parameters are proposals
-  until the user has seen them in game.
+  not replace it; `blocked` is `#b8b8b8` without the pop. Wall time, never the replay speed. Timing is still a proposal
+  until the user has seen it in game.
 - No text shadow. Mock preview: `npm run dev:mock` with `?replay=playing|paused|idle|loading|error` (the preview
   background on, first person on slot 0, HUD debug scenes off); in mock mode `window.__SLUI_REPLAY_DEBUG__.send(command)`
   sends any replay command. Review set: minimal, full, recordings panel, loading, load failure, end, at 1920x1080.
