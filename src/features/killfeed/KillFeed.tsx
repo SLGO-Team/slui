@@ -1,13 +1,11 @@
 import { memo, useState, type CSSProperties } from "react";
 import { useBackdropRef } from "../../platform/backdrop.ts";
 import { useClockSelector } from "../../shared/clock.ts";
+import { useHudTime } from "../../shared/hudTime.ts";
 import { useOverlayScale } from "../../shared/overlay.ts";
-import { sameKillfeedTime, type KillfeedNoticeView } from "./model.ts";
+import { killfeedNoticeTiming, sameKillfeedTime, type KillfeedNoticeView } from "./model.ts";
 import { KILLFEED_ASSIST_ICONS, KILLFEED_BLIND_ICON, KILLFEED_HEADSHOT_ICON, KILLFEED_SUICIDE_ICON, type KillfeedPlayerView } from "./presentation.ts";
 import "./KillFeed.css";
-
-/** CS2 `.Available` -> shown: a new notice fades in over 0.2 s. A notice mounted later than that (replay, overlay re-enabled) just shows. */
-const KILLFEED_ENTER_MS = 200;
 
 function Name({ player }: { player: KillfeedPlayerView }) {
   return <span className="killfeed__name" style={{ color: player.color }}>{player.name}</span>;
@@ -16,12 +14,19 @@ function Name({ player }: { player: KillfeedPlayerView }) {
 type NoticeProps = { view: KillfeedNoticeView; still: boolean };
 
 function Notice({ view, still }: NoticeProps) {
-  const [mountedAtMs] = useState(Date.now);
+  // The entry's times are HUD time (recording time on a demo replay server); the parent re-mounts the notice when the
+  // HUD clock's rate changes, so the timing fixed here always matches the current rate.
+  const time = useHudTime();
+  const [timing] = useState(() => killfeedNoticeTiming(view, time.now(), time.rate));
   // .DeathNoticeBG (plain, victim, killer) has `world-blur: hudWorldBlur`.
   const notice = useBackdropRef();
   // The fade-out starts at the entry's own time, not on the next 250 ms UI tick; a negative delay starts it part-way.
-  const style = { "--killfeed-fade-delay": `${view.fadeAtMs - mountedAtMs}ms` } as CSSProperties;
-  const entering = !still && mountedAtMs - view.firstSeenAtMs < KILLFEED_ENTER_MS;
+  const style = {
+    "--killfeed-fade-delay": `${timing.fadeDelayMs}ms`,
+    "--killfeed-fade-duration": `${timing.fadeDurationMs}ms`,
+    ...(timing.paused ? { animationPlayState: "paused" } : {}),
+  } as CSSProperties;
+  const entering = !still && timing.entering;
   const classes = [
     "killfeed__notice",
     view.viewer === "killer" ? "killfeed__notice--killer" : "",
@@ -65,12 +70,13 @@ export type KillFeedProps = {
 export const KillFeed = memo(function KillFeed({ noticesAt, still = false }: KillFeedProps) {
   const notices = useClockSelector(noticesAt, sameKillfeedTime);
   const scale = useOverlayScale();
+  const { epoch } = useHudTime();
   if (notices.length === 0) return null;
   return (
     <section className="killfeed-overlay" aria-label="击杀信息">
       <div className="killfeed-canvas" style={{ "--killfeed-scale": scale } as CSSProperties}>
         <div className="killfeed">
-          {notices.map((view) => <Notice key={view.id} view={view} still={still} />)}
+          {notices.map((view) => <Notice key={`${view.id}:${epoch}`} view={view} still={still} />)}
         </div>
       </div>
     </section>
