@@ -472,6 +472,17 @@ instead of a match; the same session, sidecar and HUD features serve it.
   edit, with the same hard cuts as cut keys); SLUI only edits the steps (`script_*` actions), shows the current step
   from its own clock and switches `directing`. A pov command from the bar stops the script for the viewer, so the
   next-kill jump does not spectate while directing; SLUI's highlight jumps only seek and keep it.
+- Replay HUD settings (task `12-04-replay-hud-visibility`): the plugin owns them per viewer (`replay.hud`; declared
+  with `replay-hud`, `CLIENT_FEATURE_REPLAY_HUD`), changed by `command.replay.hud` (the HUD menu), the console `demo hud`
+  and camera script steps carrying a preset. SLUI never applies a preset on its own: a menu click sends the command and
+  shows `applyReplayHudAction`'s result as `pendingHud` until answered (a refusal reverts). `selectReplayHudGates`
+  (`features/replayhud/model.ts`) gates each component in `App.tsx` only in replay mode (`MATCH_HUD_GATES` otherwise:
+  a match server is unchanged); `bar` hidden steps the bar to hidden once (`replayBarStep` `hide`), the display key brings
+  it back. Killfeed 只看本人 filters on the first-person target (`hud.spectating` target id). Whether the crosshair is
+  drawn is the plugin's decision (`hud.spectating` `crosshair`, SL rules); `hud.hitmarker` events go straight to the
+  marker (`createHitmarkerStore`, not a reducer) and the kill variant comes from fresh `hud.killfeed` entries
+  (`freshKills`). `pov_hud: player` drops the bottom HUD's spectator panel; the team view of the top bar, radar and
+  win panel comes from the plugin's per-viewer events, never from SLUI rules.
 
 #### Camera type and parameter edits
 

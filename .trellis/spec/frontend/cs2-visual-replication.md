@@ -901,6 +901,23 @@ design §12 and task `11-17-demo-replay-bar-fixes` (CS2 behaviour read from the 
   shows them apart: a full-height 2px white line per step (selected 4px) with a 「序号 · 目标」 chip (12px, `#00000099`
   fill, radius 2) at the top right in the strip above the ticks. While the viewer follows the script the bar's
   next-kill jump only seeks (a point-of-view change would stop the script).
+- Replay HUD settings (task `12-04-replay-hud-visibility`; CS2 has `cl_drawhud` / `cl_draw_only_deathnotices` but no
+  menu): a 「HUD」 text button (18px bold `#e0e0e0`, white while open) left of 退出 opens a two-column popup in the bar's
+  popup look (`.replay-popup`, 440 design px, right-aligned with its button): 预设 (four radio entries, the matching one
+  checked, 「（自定义）」 in the title otherwise), 击杀信息 全部 / 只看本人, 替代原生界面 准星 / 命中标记, 第一人称 HUD
+  玩家本人 / 观察者; the right column lists the nine components as checkboxes. Titles 14px `#a0a0a0`; checks are 14px
+  boxes (radio round) filled white with a 3px popup-colour inset when on. Each click is one `command.replay.hud` shown
+  at once; the popup stays open. Hidden only when the plugin never sent `replay.hud`. A camera script step's editor
+  gets a 「HUD」 select (不变 / the four presets) and a step with a preset shows it as a 12px `#a0a0a0` outlined tag.
+- Substitute crosshair and hit marker (same task; filming first person with the game's HUD hidden): no CS2 source.
+  The crosshair is SL's native dot (measured on an SL capture: ~6 px across at 1440p, `#1add16`, no outline), centred,
+  sized on the screen height, 100 ms opacity fade when the plugin says the target aims (SL fades it while aiming).
+  CS2 has no hit marker, so the marker follows The Finals / COD / Battlefield (user, 2026-12-10): four 45° white strokes
+  (1080p units: inner radius 7, length 7, width 2, a 4-unit `#00000073` stroke under them), scaled by the hit's size
+  clamped to 0.7-1.4; a hit pops from 1.25x in 60 ms, holds to 150 ms, fades by 300 ms; a kill of the target (a fresh
+  `hud.killfeed` entry with them as the killer) is `#ff3b30` at 1.3x and holds to 360 ms, fades by 610 ms, and hits do
+  not replace it; `blocked` is `#b8b8b8` without the pop. Wall time, never the replay speed. Parameters are proposals
+  until the user has seen them in game.
 - No text shadow. Mock preview: `npm run dev:mock` with `?replay=playing|paused|idle|loading|error` (the preview
   background on, first person on slot 0, HUD debug scenes off); in mock mode `window.__SLUI_REPLAY_DEBUG__.send(command)`
   sends any replay command. Review set: minimal, full, recordings panel, loading, load failure, end, at 1920x1080.
