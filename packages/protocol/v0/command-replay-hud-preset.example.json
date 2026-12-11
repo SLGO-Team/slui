@@ -1,0 +1,6 @@
+{
+  "kind": "command.replay.hud",
+  "command_id": "replay-hud-preset-1",
+  "action": "preset",
+  "preset": "film-pov"
+}

@@ -1,0 +1,14 @@
+{
+  "protocol_version": 0,
+  "schema_version": 1,
+  "event_id": "fixture-hud-hitmarker-1",
+  "server_id": "slgo-local-7779",
+  "instance_id": "instance-2026-11-15-1000",
+  "round_id": null,
+  "sequence": 36,
+  "type": "hud.hitmarker",
+  "payload": {
+    "kind": "regular",
+    "size": 1.27
+  }
+}

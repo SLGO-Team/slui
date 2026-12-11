@@ -1,0 +1,26 @@
+{
+  "protocol_version": 0,
+  "schema_version": 1,
+  "event_id": "fixture-replay-hud-1",
+  "server_id": "slgo-local-7779",
+  "instance_id": "instance-2026-11-15-1000",
+  "round_id": null,
+  "sequence": 35,
+  "type": "replay.hud",
+  "payload": {
+    "hidden": [
+      "top",
+      "bottom",
+      "radar",
+      "messages",
+      "winpanel",
+      "chat",
+      "fade",
+      "bar"
+    ],
+    "killfeed": "self",
+    "crosshair": true,
+    "hitmarker": true,
+    "pov_hud": "player"
+  }
+}

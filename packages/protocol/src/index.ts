@@ -480,6 +480,29 @@ export type HudSpectatingTarget = {
   ammo: HudAmmo | null;
   /** The watched player's kills this round, as `hud.status` `round_kills`. */
   round_kills: HudKillKind[];
+  /**
+   * Replay servers, `replay-hud` clients only: the native crosshair the watched player had (SL rules): `firearm` (a
+   * firearm, not aiming, no laser), `other` (empty hands, another item, an FPC SCP), `none` (aiming, laser, SCP-079).
+   * Absent: draw none.
+   */
+  crosshair?: HudSpectatingCrosshair;
+};
+export const HUD_SPECTATING_CROSSHAIRS = ["firearm", "other", "none"] as const;
+export type HudSpectatingCrosshair = (typeof HUD_SPECTATING_CROSSHAIRS)[number];
+
+/** Native hit marker kinds (SL `HitmarkerType` Regular / Blocked). */
+export const HUD_HITMARKER_KINDS = ["regular", "blocked"] as const;
+export type HudHitmarkerKind = (typeof HUD_HITMARKER_KINDS)[number];
+/** Largest native hit marker size (SL `Hitmarker.MaxSize`). */
+export const MAX_HUD_HITMARKER_SIZE = 2.55;
+/**
+ * `hud.hitmarker`: the player the recipient watches in first person hit someone (one recipient, not cached; README
+ * "HUD hitmarker"). Replay servers send it to `replay-hud` clients whose hit marker setting is on.
+ */
+export type HudHitmarker = {
+  kind: HudHitmarkerKind;
+  /** Native size multiplier (grows with damage), 0 < size <= 2.55, two decimals. */
+  size: number;
 };
 /**
  * `hud.spectating`: whom the viewer watches (one recipient; sent only to clients declaring `hud-spectating`).
@@ -887,7 +910,15 @@ export type ReplayCameraScriptTarget =
  * One step of the camera script: when playback passes recording time `at_ms` the viewers who follow the script switch
  * to `target`; after a seek they are put on the last step at or before the position (none before the first step).
  */
-export type ReplayCameraScriptStep = { at_ms: number; target: ReplayCameraScriptTarget };
+export type ReplayCameraScriptStep = {
+  at_ms: number;
+  target: ReplayCameraScriptTarget;
+  /**
+   * The replay HUD preset the plugin applies to the viewers who follow the script when they reach this step
+   * (`replay-hud` clients only; absent = the step leaves the HUD alone).
+   */
+  hud?: ReplayHudPreset;
+};
 /** `replay.camera`: the loaded recording's camera shots as one viewer sees them (README "Replay camera"). */
 export type ReplayCamera = {
   /** The loaded recording, or null (then no shots and nothing selected or viewed). */
@@ -910,6 +941,53 @@ export type ReplayCamera = {
   /** This viewer follows the script (their own switch, not saved). Absent from older plugins: false. */
   directing: boolean;
 };
+
+/**
+ * Replay HUD components a viewer can hide (README "Replay HUD settings"). `bar` hides the replay bar once when it
+ * becomes hidden; the display key brings it back.
+ */
+export const REPLAY_HUD_COMPONENTS = ["top", "bottom", "killfeed", "radar", "messages", "winpanel", "chat", "fade", "bar"] as const;
+export type ReplayHudComponent = (typeof REPLAY_HUD_COMPONENTS)[number];
+/** Named HUD settings: all (show everything), none (hide everything), killfeed (only the killfeed), film-pov (first-person filming). */
+export const REPLAY_HUD_PRESETS = ["all", "none", "killfeed", "film-pov"] as const;
+export type ReplayHudPreset = (typeof REPLAY_HUD_PRESETS)[number];
+export const REPLAY_HUD_KILLFEED_FILTERS = ["all", "self"] as const;
+/** `self`: only entries whose killer, victim or assister is the first-person target. */
+export type ReplayHudKillfeedFilter = (typeof REPLAY_HUD_KILLFEED_FILTERS)[number];
+export const REPLAY_HUD_POV_MODES = ["player", "spectator"] as const;
+/** First-person HUD: as the watched player saw it (`player`) or the spectator style (`spectator`). */
+export type ReplayHudPovMode = (typeof REPLAY_HUD_POV_MODES)[number];
+/** `replay.hud`: one viewer's replay HUD settings (sent only to clients declaring `replay-hud`). */
+export type ReplayHudSettings = {
+  /** Components the viewer hides; unique, any order. */
+  hidden: ReplayHudComponent[];
+  killfeed: ReplayHudKillfeedFilter;
+  /** Draw the substitute crosshair in first person. */
+  crosshair: boolean;
+  /** Draw the substitute hit marker in first person. */
+  hitmarker: boolean;
+  pov_hud: ReplayHudPovMode;
+};
+/** The settings before any `replay.hud` (older plugins send none). */
+export const DEFAULT_REPLAY_HUD_SETTINGS: ReplayHudSettings = { hidden: [], killfeed: "all", crosshair: false, hitmarker: false, pov_hud: "spectator" };
+const ALL_BUT_KILLFEED: ReplayHudComponent[] = REPLAY_HUD_COMPONENTS.filter((component) => component !== "killfeed");
+/** What each preset sets; a preset leaves `pov_hud` alone. The plugin keeps the same table. */
+export const REPLAY_HUD_PRESET_SETTINGS: Readonly<Record<ReplayHudPreset, Omit<ReplayHudSettings, "pov_hud">>> = {
+  all: { hidden: [], killfeed: "all", crosshair: false, hitmarker: false },
+  none: { hidden: [...REPLAY_HUD_COMPONENTS], killfeed: "all", crosshair: false, hitmarker: false },
+  killfeed: { hidden: ALL_BUT_KILLFEED, killfeed: "all", crosshair: false, hitmarker: false },
+  "film-pov": { hidden: ALL_BUT_KILLFEED, killfeed: "self", crosshair: true, hitmarker: true },
+};
+/** The preset these settings equal (ignoring `pov_hud` and the order of `hidden`), or null for custom settings. */
+export function matchReplayHudPreset(settings: ReplayHudSettings): ReplayHudPreset | null {
+  const hidden = new Set(settings.hidden);
+  for (const preset of REPLAY_HUD_PRESETS) {
+    const wanted = REPLAY_HUD_PRESET_SETTINGS[preset];
+    if (wanted.killfeed === settings.killfeed && wanted.crosshair === settings.crosshair && wanted.hitmarker === settings.hitmarker
+      && wanted.hidden.length === hidden.size && wanted.hidden.every((component) => hidden.has(component))) return preset;
+  }
+  return null;
+}
 
 /**
  * Where playback is `elapsedMs` after the state was taken: paused stays put; playing advances by
@@ -1076,9 +1154,20 @@ export type ReplayCameraAction =
   | { action: "script_set_now" | "script_delete"; index: number }
   | { action: "script_set_time"; index: number; at_ms: number }
   | { action: "script_set_target"; index: number; target: ReplayCameraScriptTarget }
+  /** Set (`preset`) or clear (`null`) the step's HUD preset; `replay-hud` plugins only. */
+  | { action: "script_set_hud"; index: number; preset: ReplayHudPreset | null }
   | { action: "script_clear" | "script_preview" }
   | { action: "script_direct"; on: boolean };
 export type ReplayCameraCommand = { kind: "command.replay.camera"; command_id: string } & ReplayCameraAction;
+/** `command.replay.hud`: change the sender's replay HUD settings (README "Replay HUD settings"). */
+export type ReplayHudAction =
+  | { action: "preset"; preset: ReplayHudPreset }
+  | { action: "component"; component: ReplayHudComponent; visible: boolean }
+  | { action: "killfeed"; filter: ReplayHudKillfeedFilter }
+  | { action: "crosshair"; on: boolean }
+  | { action: "hitmarker"; on: boolean }
+  | { action: "pov_hud"; mode: ReplayHudPovMode };
+export type ReplayHudCommand = { kind: "command.replay.hud"; command_id: string } & ReplayHudAction;
 export type ReplayCommand =
   | ReplayCatalogCommand
   | ReplayLoadCommand
@@ -1087,10 +1176,11 @@ export type ReplayCommand =
   | ReplayPovCommand
   | ReplayPinCommand
   | ReplayUnpinCommand
-  | ReplayCameraCommand;
+  | ReplayCameraCommand
+  | ReplayHudCommand;
 export const REPLAY_COMMAND_KINDS = [
   "command.replay.catalog", "command.replay.load", "command.replay.unload", "command.replay.control",
-  "command.replay.pov", "command.replay.pin", "command.replay.unpin", "command.replay.camera",
+  "command.replay.pov", "command.replay.pin", "command.replay.unpin", "command.replay.camera", "command.replay.hud",
 ] as const satisfies readonly ReplayCommand["kind"][];
 export const isReplayCommandKind = (kind: string): kind is ReplayCommand["kind"] => (REPLAY_COMMAND_KINDS as readonly string[]).includes(kind);
 
@@ -1123,6 +1213,8 @@ export type InstanceEndedEvent = ProtocolEnvelope<InstanceEnded, "instance.ended
 export type ReplayStateEvent = ProtocolEnvelope<ReplayState, "replay.state"> & { sent_at: string };
 export type ReplayCatalogEvent = ProtocolEnvelope<ReplayCatalog, "replay.catalog">;
 export type ReplayCameraEvent = ProtocolEnvelope<ReplayCamera, "replay.camera">;
+export type ReplayHudEvent = ProtocolEnvelope<ReplayHudSettings, "replay.hud">;
+export type HudHitmarkerEvent = ProtocolEnvelope<HudHitmarker, "hud.hitmarker">;
 
 export type SlgoEvent =
   | BaselineEvent
@@ -1140,6 +1232,8 @@ export type SlgoEvent =
   | ReplayStateEvent
   | ReplayCatalogEvent
   | ReplayCameraEvent
+  | ReplayHudEvent
+  | HudHitmarkerEvent
   | ProtocolEnvelope<ShopSnapshot, "shop.snapshot">
   | ProtocolEnvelope<ChatMessage, "chat.message">
   | ProtocolEnvelope<ChatNotice, "chat.notice">
@@ -1426,6 +1520,11 @@ export const CLIENT_FEATURE_TEAM_SELECT = "team-select";
  * omniscient `match.snapshot`. A replay server sends those only to clients declaring it.
  */
 export const CLIENT_FEATURE_REPLAY = "replay";
+/**
+ * SLUI applies the replay HUD settings: `replay.hud`, `command.replay.hud`, `hud.hitmarker`, `hud.spectating`
+ * `crosshair` and camera script step `hud`. A replay server sends those only to clients declaring it.
+ */
+export const CLIENT_FEATURE_REPLAY_HUD = "replay-hud";
 export const MAX_CLIENT_FEATURES = 16;
 const MAX_CLIENT_FEATURE_LENGTH = 64;
 const CLIENT_FEATURE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -1917,14 +2016,17 @@ export function parseHudStatus(payload: unknown): ParseResult<HudStatusSnapshot>
 
 const HUD_SPECTATING_KEYS = new Set(["target"]);
 const HUD_SPECTATING_TARGET_KEYS = new Set(["player_id", "money", "item_name", "ammo", "round_kills"]);
+/** `crosshair` (replay servers only) is the one target key that may be absent. */
+const HUD_SPECTATING_TARGET_OPTIONAL_KEYS = new Set([...HUD_SPECTATING_TARGET_KEYS, "crosshair"]);
 const isHudSpectatingText = (value: unknown): value is string => isNonEmptyString(value) && value.length <= MAX_HUD_SPECTATING_TEXT_LENGTH;
 
-/** `hud.spectating` payload: `target` null, or every field present; ammo and kills as in `hud.status`. */
+/** `hud.spectating` payload: `target` null, or every field present (`crosshair` optional); ammo and kills as in `hud.status`. */
 export function parseHudSpectating(payload: unknown): ParseResult<HudSpectatingSnapshot> {
   if (!isRecord(payload) || !hasOnlyKeys(payload, HUD_SPECTATING_KEYS) || !("target" in payload)) return error("invalid-payload", "HUD spectating needs exactly target");
   const target = payload.target;
   if (target === null) return { ok: true, value: { target: null } };
-  if (!isRecord(target) || !hasOnlyKeys(target, HUD_SPECTATING_TARGET_KEYS) || HUD_SPECTATING_TARGET_KEYS.size !== Object.keys(target).length) return error("invalid-payload", "HUD spectating target fields are invalid");
+  if (!isRecord(target) || !hasOnlyKeys(target, HUD_SPECTATING_TARGET_OPTIONAL_KEYS) || !hasAllKeys(target, HUD_SPECTATING_TARGET_KEYS)) return error("invalid-payload", "HUD spectating target fields are invalid");
+  if (target.crosshair !== undefined && !(HUD_SPECTATING_CROSSHAIRS as readonly unknown[]).includes(target.crosshair)) return error("invalid-payload", "HUD spectating crosshair is invalid");
   if (!isHudSpectatingText(target.player_id)) return error("invalid-payload", "HUD spectating player id is invalid");
   if (!Number.isSafeInteger(target.money) || Number(target.money) < 0) return error("invalid-payload", "HUD spectating money is invalid");
   if (target.item_name !== null && !isHudSpectatingText(target.item_name)) return error("invalid-payload", "HUD spectating item name is invalid");
@@ -2210,6 +2312,9 @@ export function parseReplayCatalog(payload: unknown): ParseResult<ReplayCatalog>
 const REPLAY_CAMERA_REQUIRED_KEYS = new Set(["match_id", "loading", "tracks_loading", "save_failed", "path_display", "selected", "viewing", "shots"]);
 const REPLAY_CAMERA_KEYS = new Set([...REPLAY_CAMERA_REQUIRED_KEYS, "script", "directing"]);
 const REPLAY_CAMERA_STEP_KEYS = new Set(["at_ms", "target"]);
+/** `hud` (`replay-hud` clients only) is the one step key that may be absent. */
+const REPLAY_CAMERA_STEP_OPTIONAL_KEYS = new Set([...REPLAY_CAMERA_STEP_KEYS, "hud"]);
+const isReplayHudPreset = (value: unknown): value is ReplayHudPreset => (REPLAY_HUD_PRESETS as readonly unknown[]).includes(value);
 const REPLAY_CAMERA_SHOT_KEYS = new Set(["name", "position", "aim", "keys", "preview_path"]);
 const REPLAY_CAMERA_FOLLOW_KEYS = new Set(["kind", "slot", "back", "up", "side", "tau", "preset", "throws", "throw_speed"]);
 const REPLAY_CAMERA_ORBIT_KEYS = new Set(["kind", "center", "radius", "period", "height", "t0_ms", "tau"]);
@@ -2306,8 +2411,8 @@ function isReplayCameraScript(value: unknown, shots: readonly ReplayCameraShot[]
   if (!Array.isArray(value) || value.length > MAX_REPLAY_CAMERA_SCRIPT_STEPS) return false;
   let previous = -1;
   for (const step of value) {
-    if (!isRecord(step) || !hasOnlyKeys(step, REPLAY_CAMERA_STEP_KEYS) || !hasAllKeys(step, REPLAY_CAMERA_STEP_KEYS) || !isReplayMs(step.at_ms)
-      || step.at_ms <= previous || !isReplayCameraScriptTarget(step.target)) return false;
+    if (!isRecord(step) || !hasOnlyKeys(step, REPLAY_CAMERA_STEP_OPTIONAL_KEYS) || !hasAllKeys(step, REPLAY_CAMERA_STEP_KEYS) || !isReplayMs(step.at_ms)
+      || step.at_ms <= previous || !isReplayCameraScriptTarget(step.target) || (step.hud !== undefined && !isReplayHudPreset(step.hud))) return false;
     const target = step.target;
     if (target.kind === "shot" && !shots.some((shot) => shot.name === target.shot)) return false;
     previous = step.at_ms;
@@ -2370,8 +2475,50 @@ function parseReplayCommand(command: Record<string, unknown>): ParseResult<Repla
         && command.reason.length <= MAX_REPLAY_PIN_REASON_LENGTH && !CONTROL_CHARACTER.test(command.reason), "pin");
     case "command.replay.unpin": return valid(fields("match_id") && isReplayText(command.match_id), "unpin");
     case "command.replay.camera": return valid(isReplayCameraAction(command), "camera");
+    case "command.replay.hud": return valid(isReplayHudAction(command), "hud");
     default: return error("invalid-payload", "Command kind is unsupported");
   }
+}
+
+/** The fields of one `command.replay.hud` action; `kind` and `command_id` are checked by the caller. */
+function isReplayHudAction(command: Record<string, unknown>): boolean {
+  const fields = (key: string) => hasOnlyKeys(command, new Set(["kind", "command_id", "action", key])) && key in command;
+  const among = (values: readonly unknown[], value: unknown) => values.includes(value);
+  switch (command.action) {
+    case "preset": return fields("preset") && isReplayHudPreset(command.preset);
+    case "component":
+      return hasOnlyKeys(command, new Set(["kind", "command_id", "action", "component", "visible"]))
+        && among(REPLAY_HUD_COMPONENTS, command.component) && typeof command.visible === "boolean";
+    case "killfeed": return fields("filter") && among(REPLAY_HUD_KILLFEED_FILTERS, command.filter);
+    case "crosshair":
+    case "hitmarker": return fields("on") && typeof command.on === "boolean";
+    case "pov_hud": return fields("mode") && among(REPLAY_HUD_POV_MODES, command.mode);
+    default: return false;
+  }
+}
+
+const REPLAY_HUD_KEYS = new Set(["hidden", "killfeed", "crosshair", "hitmarker", "pov_hud"]);
+
+/** `replay.hud` payload: every field present, `hidden` unique known components. */
+export function parseReplayHud(payload: unknown): ParseResult<ReplayHudSettings> {
+  if (!isRecord(payload) || !hasOnlyKeys(payload, REPLAY_HUD_KEYS) || !hasAllKeys(payload, REPLAY_HUD_KEYS)) return error("invalid-payload", "Replay HUD settings need exactly hidden, killfeed, crosshair, hitmarker and pov_hud");
+  const { hidden } = payload;
+  if (!Array.isArray(hidden) || hidden.length > REPLAY_HUD_COMPONENTS.length || new Set(hidden).size !== hidden.length
+    || !hidden.every((component) => (REPLAY_HUD_COMPONENTS as readonly unknown[]).includes(component))) return error("invalid-payload", "Replay HUD hidden components are invalid");
+  if (!(REPLAY_HUD_KILLFEED_FILTERS as readonly unknown[]).includes(payload.killfeed) || typeof payload.crosshair !== "boolean"
+    || typeof payload.hitmarker !== "boolean" || !(REPLAY_HUD_POV_MODES as readonly unknown[]).includes(payload.pov_hud)) return error("invalid-payload", "Replay HUD settings are invalid");
+  return { ok: true, value: payload as unknown as ReplayHudSettings };
+}
+
+const HUD_HITMARKER_KEYS = new Set(["kind", "size"]);
+
+/** `hud.hitmarker` payload: a known kind and 0 < size <= 2.55. */
+export function parseHudHitmarker(payload: unknown): ParseResult<HudHitmarker> {
+  if (!isRecord(payload) || !hasOnlyKeys(payload, HUD_HITMARKER_KEYS) || !hasAllKeys(payload, HUD_HITMARKER_KEYS)) return error("invalid-payload", "HUD hitmarker needs exactly kind and size");
+  if (!(HUD_HITMARKER_KINDS as readonly unknown[]).includes(payload.kind)) return error("invalid-payload", "HUD hitmarker kind is invalid");
+  const { size } = payload;
+  if (typeof size !== "number" || !Number.isFinite(size) || size <= 0 || size > MAX_HUD_HITMARKER_SIZE) return error("invalid-payload", "HUD hitmarker size is invalid");
+  return { ok: true, value: payload as unknown as HudHitmarker };
 }
 
 const REPLAY_CAMERA_SHOT_ACTIONS: readonly unknown[] = ["select", "delete", "view", "preview", "key_clear", "set_path"];
@@ -2443,6 +2590,7 @@ function isReplayCameraAction(command: Record<string, unknown>): boolean {
     case "script_delete": return stepFields();
     case "script_set_time": return stepFields("at_ms") && isReplayMs(command.at_ms);
     case "script_set_target": return stepFields("target") && isReplayCameraScriptTarget(command.target);
+    case "script_set_hud": return stepFields("preset") && (command.preset === null || isReplayHudPreset(command.preset));
     case "script_clear":
     case "script_preview": return fields();
     case "script_direct": return fields("on") && typeof command.on === "boolean";
@@ -2543,6 +2691,8 @@ export function parseEvent(raw: unknown): ParseResult<SlgoEvent> {
       break;
     case "replay.catalog": payloadResult = parseReplayCatalog(envelope.payload); break;
     case "replay.camera": payloadResult = parseReplayCamera(envelope.payload); break;
+    case "replay.hud": payloadResult = parseReplayHud(envelope.payload); break;
+    case "hud.hitmarker": payloadResult = parseHudHitmarker(envelope.payload); break;
     // Newer sidecars may add event types; clients skip them instead of desynchronising.
     default: return error("unsupported-event-type", `Unsupported event type: ${envelope.type}`, envelope.event_id);
   }

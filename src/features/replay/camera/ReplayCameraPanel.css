@@ -731,3 +731,18 @@
   margin: 4px 0;
   background-color: rgba(255, 255, 255, 0.16);
 }
+
+/* A step's HUD preset (task 12-04-replay-hud-visibility): a quiet tag after the target. */
+.replay-campanel__script-hud {
+  flex: none;
+  max-width: 96px;
+  padding: 0 4px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 2px;
+  color: #a0a0a0;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

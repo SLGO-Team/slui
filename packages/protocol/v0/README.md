@@ -106,6 +106,8 @@ Payload schemas:
 | sidecar -> client | `replay.state` | Demo replay server: the loaded recording, timeline, playback and the viewer's point of view |
 | sidecar -> client | `replay.catalog` | Demo replay server: one page of recordings answering `command.replay.catalog` |
 | sidecar -> client | `replay.camera` | Demo replay server: the recording's camera shots, the viewer's selection and camera view |
+| sidecar -> client | `replay.hud` | Demo replay server: the viewer's replay HUD settings (hidden components, filters, crosshair, hit marker) |
+| sidecar -> client | `hud.hitmarker` | The player the viewer watches in first person hit someone |
 | client -> sidecar | `command.replay.catalog` | Ask for a page of the recording catalog |
 | client -> sidecar | `command.replay.load` | Load a recording |
 | client -> sidecar | `command.replay.unload` | Unload the current recording |
@@ -114,6 +116,7 @@ Payload schemas:
 | client -> sidecar | `command.replay.pin` | Keep a recording beyond the retention period |
 | client -> sidecar | `command.replay.unpin` | Remove a recording's pin |
 | client -> sidecar | `command.replay.camera` | Edit, preview or watch through a camera shot |
+| client -> sidecar | `command.replay.hud` | Change the sender's replay HUD settings |
 
 The shop and chat payloads intentionally remain plugin-defined. SLUI must not
 reimplement their permissions or success rules.
@@ -324,6 +327,11 @@ round_kills }`, all required:
   `null` with empty hands.
 - `ammo`, `round_kills`: the `hud.status` fields with the same rules, for the
   target.
+- `crosshair` (optional, replay servers only, written only to clients that
+  declare `replay-hud`): the native crosshair the target had, by SL's rules:
+  `firearm` (a firearm, not aiming, no laser attachment), `other` (empty
+  hands, another item, a first-person SCP), `none` (aiming, a laser
+  attachment, SCP-079). Absent: the client draws none.
 
 Every object rejects unknown fields.
 
@@ -732,6 +740,7 @@ the `script_*` actions: into `script`, below 64) as of the latest
 | `script_set_now` | `index` | The step moves to the current position |
 | `script_set_time` | `index`, `at_ms` (an integer, clamped to the end) | The step moves to `at_ms`; rejected when another step is there |
 | `script_set_target` | `index`, `target` | |
+| `script_set_hud` | `index`, `preset` (a replay HUD preset, or `null` to clear) | The step's HUD preset (see "Replay HUD settings"); `replay-hud` plugins only |
 | `script_delete` | `index` | |
 | `script_clear` | | Delete every step |
 | `script_direct` | `on` | Follow the script (the sender is put on the current step at once) or stop |
@@ -751,6 +760,71 @@ command that moves playback (`key_goto`, `key_step`, `preview`,
 that changes the camera state then publishes `replay.camera` (to every viewer
 when the shots, the script or the path display changed, else to the sender),
 and only then the result.
+
+### Replay HUD settings
+
+A viewer can hide SLUI HUD components on a replay server, narrow the killfeed
+to their first-person target and turn on a substitute crosshair and hit marker
+(for filming with the game's own HUD hidden). The plugin owns the settings,
+per viewer (SteamID) for the server's lifetime; SLUI only sends commands and
+draws what the settings say. Everything here goes only to clients that
+declare `replay-hud`, and only replay servers send it; a match server never
+does.
+
+`replay.hud` is a snapshot, one recipient per publish, cached per recipient
+and replayed after the baseline (after `replay.camera`), no time fields.
+`{ hidden, killfeed, crosshair, hitmarker, pov_hud }`, all required:
+
+- `hidden`: components the viewer hides, unique, any order, from `top`
+  (score bar), `bottom` (bottom HUD), `killfeed`, `radar`, `messages`
+  (message zone and progress card), `winpanel`, `chat`, `fade` (highlight
+  transition) and `bar` (the replay bar). A hidden component is not drawn.
+  `bar` acts once: when it becomes hidden the client hides the replay bar, and
+  the display key brings it back.
+- `killfeed`: `all`, or `self`: only entries whose killer, victim or assister
+  is the first-person target (none without one).
+- `crosshair`, `hitmarker`: draw the substitute crosshair (from `hud.spectating`
+  `crosshair`) and hit marker (`hud.hitmarker`), in first person only.
+- `pov_hud`: `spectator` (the spectator style, the default) or `player` (the
+  first-person HUD as the target saw it, opt-in).
+
+Before any `replay.hud` (an older plugin) the client uses `hidden: []`,
+`killfeed: "all"`, `crosshair: false`, `hitmarker: false`, `pov_hud:
+"spectator"`, and goes back to that when it leaves replay mode. The plugin
+publishes it when the viewer gains `replay-hud`, and on every change.
+
+Presets (`REPLAY_HUD_PRESET_SETTINGS`; a preset leaves `pov_hud` alone):
+
+| Preset | `hidden` | `killfeed` | `crosshair` | `hitmarker` |
+|---|---|---|---|---|
+| `all` | none | `all` | false | false |
+| `none` | all nine | `all` | false | false |
+| `killfeed` | all but `killfeed` | `all` | false | false |
+| `film-pov` | all but `killfeed` | `self` | true | true |
+
+`command.replay.hud` with an `action`: `preset` with `preset`; `component`
+with `component` and `visible`; `killfeed` with `filter`; `crosshair` /
+`hitmarker` with `on`; `pov_hud` with `mode`. The plugin publishes the new
+`replay.hud`, then answers `accepted` (also when nothing changed). A plugin
+that does not know the command, or a sender without `replay-hud`, gets
+`rejected`.
+
+A camera script step may carry `hud` (a preset, written only to `replay-hud`
+clients; absent = the step leaves the HUD alone). When the plugin puts a viewer
+who follows the script on that step (playback passing it, a seek landing on it,
+`script_preview`), it applies the preset to that viewer as if they had sent
+`preset`.
+
+#### HUD hitmarker
+
+`hud.hitmarker` `{ kind, size }`: the player the recipient watches in first
+person hit someone (the game's own `HitmarkerMessage`). Not a snapshot: not
+cached, not replayed, no time fields; the client draws it on arrival. `kind`
+is `regular` or `blocked`; `size` is the game's multiplier (it grows with
+damage), 0 < size <= 2.55 with two decimals. Replay servers send it at the
+moment the game client of a native spectator would get it, to `replay-hud`
+clients watching the hitting player in first person with `hitmarker` on.
+Kills are not marked here; a client may take them from `hud.killfeed`.
 
 ### Replay HUD
 

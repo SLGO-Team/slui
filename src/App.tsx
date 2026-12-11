@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { CLIENT_FEATURE_CHAT_INPUT, CLIENT_FEATURE_HUD_KILLFEED, CLIENT_FEATURE_HUD_KILLFEED_MODIFIERS, CLIENT_FEATURE_HUD_MESSAGES, CLIENT_FEATURE_HUD_MONEY, CLIENT_FEATURE_HUD_SPECTATING, CLIENT_FEATURE_HUD_STATUS, CLIENT_FEATURE_REPLAY, CLIENT_FEATURE_SCOREBOARD, CLIENT_FEATURE_SHOP_MENU, CLIENT_FEATURE_TEAM_SELECT, CLIENT_FEATURE_TOP_HUD, CLIENT_FEATURE_WIN_PANEL, type ConnectionStatus, type MinimapDiagnostic, type ReplayCommand, type ShopCommand, type SlgoEvent, type TeamCommand } from "./contracts";
+import { CLIENT_FEATURE_CHAT_INPUT, CLIENT_FEATURE_HUD_KILLFEED, CLIENT_FEATURE_HUD_KILLFEED_MODIFIERS, CLIENT_FEATURE_HUD_MESSAGES, CLIENT_FEATURE_HUD_MONEY, CLIENT_FEATURE_HUD_SPECTATING, CLIENT_FEATURE_HUD_STATUS, CLIENT_FEATURE_REPLAY, CLIENT_FEATURE_REPLAY_HUD, CLIENT_FEATURE_SCOREBOARD, CLIENT_FEATURE_SHOP_MENU, CLIENT_FEATURE_TEAM_SELECT, CLIENT_FEATURE_TOP_HUD, CLIENT_FEATURE_WIN_PANEL, type ConnectionStatus, type MinimapDiagnostic, type ReplayCommand, type ReplayHudAction, type ReplayHudSettings, type ShopCommand, type SlgoEvent, type TeamCommand } from "./contracts";
 import { HudTeamCounter } from "./features/hud/HudTeamCounter";
 import { HUD_EVENT_TYPES, initialRoundHudState, roundHudReducer, sameRoundHudTime, selectRoundHud, selectRoundHudClock } from "./features/hud/model";
 import { ShopPanel } from "./features/shop/ShopPanel";
@@ -40,6 +40,10 @@ import { cameraFineKeys, cameraRadarPath, cameraTimelineMarks, scriptFineSteps, 
 import { ROLE_COLORS } from "./shared/roleColors";
 import type { ReplayCameraScriptTarget } from "./contracts";
 import { gotoCameraKey } from "./features/replay/camera/commands";
+import { applyReplayHudAction, createHitmarkerStore, HITMARKER_EVENT_TYPES, crosshairShown, effectiveReplayHud, freshKills, hidesReplayBar, killfeedInvolves, selectReplayHudGates } from "./features/replayhud/model";
+import { ReplayCrosshair } from "./features/replayhud/ReplayCrosshair";
+import { ReplayHitmarker } from "./features/replayhud/ReplayHitmarker";
+import { createCommandId } from "./contracts";
 import { HudTimeContext, wallDelayUntil } from "./shared/hudTime";
 import { createOverlayWindowController, type SlgoConnection } from "./platform";
 import type * as DebugHarnessModule from "./mocks/harness";
@@ -91,6 +95,8 @@ const OVERLAY_CLIENT_FEATURES = [
   // Demo replay (replay servers only): replay.state / replay.catalog, the replay commands and the omniscient HUD.
   // Not an input feature, so it stays declared while input is blocked (the HUD and the passive bar still work).
   CLIENT_FEATURE_REPLAY,
+  // Replay HUD settings, the substitute crosshair and hit marker (replay servers only; task 12-04-replay-hud-visibility).
+  CLIENT_FEATURE_REPLAY_HUD,
 ] as const;
 
 // Mocks only in the explicit `mock` mode (npm run dev:mock), which vite.config.ts never builds; their code
@@ -279,8 +285,15 @@ function App({ harness }: AppProps) {
   }, [overlayController]);
   const releaseReplayControl = useCallback((reason: string) => stepReplayBar({ type: "release", reason }), [stepReplayBar]);
 
+  // Hit markers start an animation each (not state): the event goes straight to the marker (task 12-04-replay-hud-visibility).
+  const hitmarkers = useMemo(() => createHitmarkerStore(), []);
   const handleEvent = useCallback((event: SlgoEvent) => {
     const wallMs = Date.now();
+    if (HITMARKER_EVENT_TYPES.has(event.type) && event.type === "hud.hitmarker") {
+      hitmarkers.push(event.payload.kind, event.payload.size, wallMs);
+      if (import.meta.env.DEV) overlayController.log(`hitmarker ${event.payload.kind} ${event.payload.size} at ${wallMs} (sent ${event.sent_at ?? "?"})`);
+      return;
+    }
     // The replay feature sees every event first: a replay.state re-anchors the HUD clock before the snapshots the
     // plugin sends right after it, and says whether the recording changed (stale HUD) or the position jumped (chat).
     // HUD frames are stamped with HUD time: the wall clock on a match server, recording time on a replay server.
@@ -320,7 +333,7 @@ function App({ harness }: AppProps) {
     // A replayed chat line starts its fade as long ago (recording time) as it was said before the publish.
     chatFeature.receiveEvent(event, intake.replay ? receivedAtMs - replayLineAgeMs(event) : receivedAtMs);
     minimapFeature.receiveEvent(event);
-  }, [overlayController, replayFeature.intake, shopFeature.receiveEvent, teamSelectFeature.receiveEvent, chatFeature.receiveEvent, chatFeature.clearLines,
+  }, [hitmarkers, overlayController, replayFeature.intake, shopFeature.receiveEvent, teamSelectFeature.receiveEvent, chatFeature.receiveEvent, chatFeature.clearLines,
     minimapFeature.receiveEvent]);
   const handleDiagnostic = useCallback((diagnostic: MinimapDiagnostic) => {
     minimapFeature.receiveDiagnostic(diagnostic);
@@ -728,6 +741,18 @@ function App({ harness }: AppProps) {
   // Replay mode (R18's one switch): this connection received a replay.state. Nothing replay-specific exists without it.
   const replayMode = selectReplayMode(replayFeature.state);
   replayModeRef.current = replayMode;
+  // Replay HUD settings (task 12-04-replay-hud-visibility): the plugin's per-viewer settings, a menu change shown at
+  // once; outside replay mode everything shows and nothing is substituted (match servers are unchanged).
+  const replayHudSettings = effectiveReplayHud(replayFeature.state.hud, replayFeature.state.pendingHud);
+  const hudGates = useMemo(() => selectReplayHudGates(replayHudSettings, replayMode), [replayHudSettings, replayMode]);
+  const replayHudSupported = replayMode && replayFeature.state.hud !== null;
+  // `bar` hidden: the bar goes away once; the display key brings it back (the HUD menu lives in the bar).
+  const shownHudSettingsRef = useRef<ReplayHudSettings | null>(null);
+  useEffect(() => {
+    const previous = shownHudSettingsRef.current;
+    shownHudSettingsRef.current = replayMode ? replayHudSettings : null;
+    if (replayMode && hidesReplayBar(previous, replayHudSettings)) stepReplayBar({ type: "hide", reason: "replay HUD settings" });
+  }, [replayHudSettings, replayMode, stepReplayBar]);
   // The full bar holds the mouse and keyboard (control implies the full bar, replayBarStep).
   const replayControlShown = replayMode && replayBar.control && sessionLive && !inputBlocked;
   // Direct click (task 12-04-replay-direct-click): with the game in front showing its cursor, the full bar and camera
@@ -921,7 +946,21 @@ function App({ harness }: AppProps) {
     const hudMs = hudTimeAtWall(nowMs);
     return withConditionHint(selectMessageZone(hudMessagesState, hudMs), conditionHint, hudMs);
   }, [conditionHint, hudMessagesState, hudTimeAtWall]);
-  const killfeedAt = useCallback((nowMs: number) => selectKillfeed(killfeedState, hudTimeAtWall(nowMs)), [hudTimeAtWall, killfeedState]);
+  // The first-person target (replay): the killfeed's "only self", the crosshair and the kill marker follow them.
+  const povTarget = replayMode ? hudStatusState.spectating?.target ?? null : null;
+  const povTargetId = povTarget?.player_id ?? null;
+  const shownKillfeed = useMemo(() => hudGates.killfeedSelf
+    ? { ...killfeedState, items: killfeedState.items.filter((item) => killfeedInvolves(item.entry, povTargetId)) } : killfeedState,
+  [hudGates.killfeedSelf, killfeedState, povTargetId]);
+  const killfeedAt = useCallback((nowMs: number) => selectKillfeed(shownKillfeed, hudTimeAtWall(nowMs)), [hudTimeAtWall, shownKillfeed]);
+  // The target's fresh kills turn the hit marker into the kill marker (The Finals style; design §4.6).
+  const seenKillfeedRef = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const entries = killfeedState.items.map((item) => item.entry);
+    const kills = hudGates.hitmarker ? freshKills(entries, seenKillfeedRef.current, povTargetId) : [];
+    seenKillfeedRef.current = new Set(entries.map((entry) => entry.entry_id));
+    if (kills.length > 0) hitmarkers.push("kill", 1);
+  }, [hitmarkers, hudGates.hitmarker, killfeedState, povTargetId]);
   // The mock identity is a team-a player; the debug build reads team-b's loadout from its first player.
   const progressPlayerId = HUD_DEBUG_ENABLED && hud.hasSnapshot
     && !hud.teams.some((team) => team.relation === "viewer" && team.players.some((player) => player.player_id === localSteamId))
@@ -938,10 +977,13 @@ function App({ harness }: AppProps) {
   // The playing debug scene's own balance and life, read on the overlay clock (null outside the debug build).
   const selectSceneSelf = useCallback(() => HUD_DEBUG_ENABLED ? mockConnection?.hudSceneSelf() ?? null : null, [mockConnection]);
   const sceneSelf = useClockSelector(selectSceneSelf, sameSceneSelf);
-  const bottomHud = useMemo(() => bottomHudBase === null || bottomHudBase.spectator !== null || sceneSelf === null ? bottomHudBase
+  const bottomHudScene = useMemo(() => bottomHudBase === null || bottomHudBase.spectator !== null || sceneSelf === null ? bottomHudBase
     : !sceneSelf.alive ? selectWatchedHud(hud, hudStatusState.spectating, scoreboardSnapshot)
       : sceneSelf.money === null || sceneSelf.money === bottomHudBase.balance ? bottomHudBase : { ...bottomHudBase, balance: sceneSelf.money },
   [bottomHudBase, hud, hudStatusState.spectating, sceneSelf, scoreboardSnapshot]);
+  // Replay first person as the player saw it (D4): their own bottom HUD, without the spectator panel.
+  const bottomHud = useMemo(() => hudGates.playerPov && bottomHudScene?.spectator ? { ...bottomHudScene, spectator: null } : bottomHudScene,
+    [bottomHudScene, hudGates.playerPov]);
   // One slot colour per player across the HUD: radar markers and the shop's teammate-inventory pips. CS2 applies them
   // only in a competitive-family mode for at most 10 players (teammateColorRule); the team counter and the scoreboard
   // read the same rule from the HUD view.
@@ -990,13 +1032,13 @@ function App({ harness }: AppProps) {
   // is held back with a notice), recorded as pending (busy buttons, timeout, the seek target on the playhead), then
   // sent; a send that fails resolves at once. Diagnostics: every command and its result go to the desktop log.
   const replayBudget = replayFeature.budget;
-  const handleReplayCommand = useCallback((command: ReplayCommand, seekMs: number | null = null): boolean => {
+  const handleReplayCommand = useCallback((command: ReplayCommand, seekMs: number | null = null, hudSettings: ReplayHudSettings | null = null): boolean => {
     if (!replayBudget.take()) {
       overlayController.log(`replay command ${replayCommandLabel(command)} held back: over the command budget`);
       replayFeature.notify(REPLAY_TOO_FAST_TEXT);
       return false;
     }
-    replayFeature.beginCommand(command, seekMs);
+    replayFeature.beginCommand(command, seekMs, hudSettings);
     overlayController.log(`replay command ${replayCommandLabel(command)} sent`);
     void connection.send(command).catch((error: unknown) => {
       const reason = error instanceof Error ? error.message : "send-failed";
@@ -1006,6 +1048,9 @@ function App({ harness }: AppProps) {
     return true;
   }, [connection, overlayController, replayBudget, replayFeature.beginCommand, replayFeature.notify, replayFeature.sendFailed]);
   const replayCommandWaitMs = useCallback(() => replayBudget.waitMs(), [replayBudget]);
+  const handleHudAction = useCallback((action: ReplayHudAction) => {
+    handleReplayCommand({ kind: "command.replay.hud", command_id: createCommandId("replay"), ...action }, null, applyReplayHudAction(replayHudSettings, action));
+  }, [handleReplayCommand, replayHudSettings]);
   // Highlights mode (CS2's film button): App drives it, so it keeps playing the intervals while the bar is hidden.
   const replayHighlights = useReplayHighlights(replayFeature.state, handleReplayCommand, replayCommandWaitMs);
   // The recordings list: the first open queries page 1; an accepted pin or unpin re-queries the page shown.
@@ -1148,26 +1193,29 @@ function App({ harness }: AppProps) {
         <TeamSelect view={teamSelect} onCommand={handleTeamCommand} initialHover={teamSelectHover}
           still={teamSelectDebug !== null && !teamSelectDebug.fade} />
       ) : <>
-        {replayMode ? <ReplayHighlightFade replay={replayFeature.state} highlights={replayHighlights} /> : null}
+        {replayMode && hudGates.visible.fade ? <ReplayHighlightFade replay={replayFeature.state} highlights={replayHighlights} /> : null}
         {/* An idle replay server has no match to show: the bar says nothing is loaded instead of "NO MATCH DATA". */}
-        {replayIdle ? null : <HudTeamCounter
+        {replayIdle || !hudGates.visible.top ? null : <HudTeamCounter
           hud={hud}
           clockAt={hudClockAt}
           playerMeta={playerMeta}
           variant={hudVariant}
           selfPlayerId={progressPlayerId}
         />}
-        <WinPanel panelAt={winPanelAt} still={hudSceneStill} />
-        <BottomHud view={bottomHud} still={hudSceneStill} />
-        <ProgressCard card={progressCard} still={hudSceneStill} />
-        <MessageZone zoneAt={messageZoneAt} still={hudSceneStill} role={viewerRole} />
-        <KillFeed noticesAt={killfeedAt} still={hudSceneStill} />
+        {hudGates.visible.winpanel ? <WinPanel panelAt={winPanelAt} still={hudSceneStill} /> : null}
+        {hudGates.visible.bottom ? <BottomHud view={bottomHud} still={hudSceneStill} /> : null}
+        {hudGates.visible.messages ? <ProgressCard card={progressCard} still={hudSceneStill} /> : null}
+        {hudGates.visible.messages ? <MessageZone zoneAt={messageZoneAt} still={hudSceneStill} role={viewerRole} /> : null}
+        {hudGates.visible.killfeed ? <KillFeed noticesAt={killfeedAt} still={hudSceneStill} /> : null}
+        {/* Filming first person with the game's HUD hidden: SL's dot and a hit marker (task 12-04-replay-hud-visibility). */}
+        <ReplayCrosshair active={hudGates.crosshair && povTarget !== null} shown={crosshairShown(hudGates, povTarget)} />
+        <ReplayHitmarker store={hitmarkers} active={hudGates.hitmarker && povTarget !== null} />
         {scoreboard !== null && scoreboardMode !== "hidden" ? <Scoreboard view={scoreboard} elapsedAt={scoreboardElapsedAt} mode={scoreboardMode}
           onSort={handleScoreboardSort} onCyclePage={handleScoreboardPage} onToggleSide={handleScoreboardSide} /> : null}
-        <LiveMinimapRadar store={minimapFeature.store} preferences={minimapOptions}
+        {hudGates.visible.radar ? <LiveMinimapRadar store={minimapFeature.store} preferences={minimapOptions}
           controls={minimapControls}
           playerColors={playerColors} teammateColors={teammateColors} playerNumbers={playerNumbers} role={viewerRole}
-          generatorActive={hud.hasSnapshot && hud.clockMode === "generator"} cameraPath={cameraPath} />
+          generatorActive={hud.hasSnapshot && hud.clockMode === "generator"} cameraPath={cameraPath} /> : null}
         <ShopPanel
           shop={displayedShop}
           role={shopRole}
@@ -1181,7 +1229,7 @@ function App({ harness }: AppProps) {
           onClose={closeShop}
           onDiagnostic={overlayController.log}
         />
-        <ChatInput
+        {hudGates.visible.chat ? <ChatInput
           chat={chatFeature.state}
           self={chatSelf}
           teammateColors={teammateColors}
@@ -1193,7 +1241,7 @@ function App({ harness }: AppProps) {
           openingKeyHeld={chatKeyHeld}
           onOpeningKeyReleased={releaseChatKey}
           onDiagnostic={overlayController.log}
-        />
+        /> : null}
         {replayBarMode !== null ? (
           <ReplayController mode={replayBarMode} interactive={replayControlShown || replayPointer} keyboard={replayControlShown}
             onNeedKeyboard={takeReplayKeyboard} replay={replayFeature.state} hud={hud} catalogOpen={replayCatalogShown}
@@ -1201,14 +1249,15 @@ function App({ harness }: AppProps) {
             idleHint={replayIdleHint} cameraMarks={cameraMarks} cameraKeys={cameraKeys} onGotoCameraKey={gotoBarCameraKey}
             fineOpen={replayFineOpen} onToggleFine={toggleReplayFine}
             scriptMarks={scriptMarks} scriptSteps={scriptSteps} scriptPage={cameraPanelShown && onScriptPage} onGotoScriptStep={gotoScriptStep}
-            directing={replayCamera?.directing ?? false} />
+            directing={replayCamera?.directing ?? false}
+            hudSettings={replayHudSupported ? replayHudSettings : null} onHudAction={handleHudAction} />
         ) : null}
         {cameraPanelShown && replayCamera && replayDemo ? (
           <ReplayCameraPanel camera={replayCamera} durationMs={replayDemo.duration_ms} players={cameraPlayers} povSlot={replayPovSlot}
             selectedKeyAtMs={cameraKeyAtMs} onSelectKey={setCameraKeyAtMs} onCommand={handleCameraCommand} interactive={replayControlShown || replayPointer}
             onNeedKeyboard={takeReplayKeyboard}
             raised={replayFineShown} page={cameraPage} onPage={setCameraPage} selectedStepAtMs={cameraStepAtMs} onSelectStep={setCameraStepAtMs}
-            positionMs={replayPositionMs} playing={replayPlaying} />
+            positionMs={replayPositionMs} playing={replayPlaying} hudSupported={replayHudSupported} />
         ) : null}
         {replayCatalogShown ? (
           <ReplayCatalogPanel catalog={replayCatalogState} pending={replayFeature.state.pending}

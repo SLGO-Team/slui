@@ -1,0 +1,27 @@
+{
+  "protocol_version": 0,
+  "schema_version": 1,
+  "event_id": "fixture-hud-spectating-replay-1",
+  "server_id": "slgo-local-7779",
+  "instance_id": "instance-2026-11-15-1000",
+  "round_id": null,
+  "sequence": 37,
+  "type": "hud.spectating",
+  "payload": {
+    "target": {
+      "player_id": "76561198000000002",
+      "money": 800,
+      "item_name": "COM-15",
+      "ammo": {
+        "clip": 12,
+        "clip_max": 12,
+        "reserve": 36,
+        "reserve_icon": "bullet"
+      },
+      "round_kills": [
+        "default"
+      ],
+      "crosshair": "firearm"
+    }
+  }
+}

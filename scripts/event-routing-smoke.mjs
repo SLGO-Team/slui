@@ -12,6 +12,7 @@ import { initialTeamSelectState, TEAM_SELECT_EVENT_TYPES, teamSelectReducer } fr
 import { CHAT_EVENT_TYPES, chatActionForEvent } from "../src/features/chat/model.ts";
 import { MINIMAP_EVENT_TYPES } from "../src/features/minimap/eventTypes.ts";
 import { CONNECTION_EVENT_TYPES } from "../src/platform/connection.ts";
+import { HITMARKER_EVENT_TYPES } from "../src/features/replayhud/model.ts";
 
 // App dispatches an event only to the reducers whose *_EVENT_TYPES list its type (a dispatch re-renders App,
 // and minimap positions arrive at 15 Hz). Every reducer must ignore every other event type, so the lists are
@@ -75,6 +76,7 @@ const consumers = [
   ["chat", CHAT_EVENT_TYPES],
   ["minimap", MINIMAP_EVENT_TYPES],
   ["connection", CONNECTION_EVENT_TYPES],
+  ["hit marker", HITMARKER_EVENT_TYPES],
 ];
 for (const [name, types] of consumers) {
   for (const type of types) assert.ok(eventTypes.includes(type), `${name} lists ${type}, which is no protocol event`);

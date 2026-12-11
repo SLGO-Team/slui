@@ -77,6 +77,10 @@ export class RealtimeMockProvider extends MockSidecarConnection {
       this.frame += 1;
       if (!this.previewOptions.paused) this.publishFrame();
       // Other traffic continues while positions pause, exercising independent freshness.
+      if (replay) {
+        const hit = replay.hitmarker();
+        if (hit) this.emit("hud.hitmarker", hit);
+      }
       if (this.frame % this.mapInit.position_update_hz === 0) {
         if (replay) {
           // The plugin republishes replay.state at least every 5 s while playing.

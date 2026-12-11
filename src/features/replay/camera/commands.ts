@@ -7,6 +7,7 @@ import {
   type ReplayCameraOrbitPatch,
   type ReplayCameraPreset,
   type ReplayCameraScriptTarget,
+  type ReplayHudPreset,
   type ReplayPovCommand,
 } from "../../../contracts/index.ts";
 
@@ -81,6 +82,8 @@ export const cameraScriptSetNow = (index: number) => camera({ action: "script_se
 export const cameraScriptSetTime = (index: number, atMs: number) => camera({ action: "script_set_time", index, at_ms: Math.max(0, Math.round(atMs)) });
 export const cameraScriptSetTarget = (index: number, target: ReplayCameraScriptTarget) => camera({ action: "script_set_target", index, target });
 export const cameraScriptDelete = (index: number) => camera({ action: "script_delete", index });
+/** The step's HUD preset, or null to clear it (task 12-04-replay-hud-visibility). */
+export const cameraScriptSetHud = (index: number, preset: ReplayHudPreset | null) => camera({ action: "script_set_hud", index, preset });
 export const cameraScriptClear = () => camera({ action: "script_clear" });
 /** Follow the script (the plugin puts the sender on the current step at once) or stop. */
 export const cameraScriptDirect = (on: boolean) => camera({ action: "script_direct", on });

@@ -1649,7 +1649,8 @@ console.log("contract smoke: ok");
     assert.ok(examples.length >= 6, "slgo-backend replay publish fixtures");
     for (const name of examples) {
       const publish = JSON.parse(readFileSync(new URL(name, backendDir), "utf8"));
-      const parse = { "replay.state": parseReplayState, "replay.catalog": parseReplayCatalog, "replay.camera": parseReplayCamera, "match.snapshot": parseMatchSnapshot }[publish.event_type];
+      const parse = { "replay.state": parseReplayState, "replay.catalog": parseReplayCatalog, "replay.camera": parseReplayCamera, "match.snapshot": parseMatchSnapshot,
+        "replay.hud": (payload) => parseEvent({ ...v0("replay-hud.example.json"), payload }) }[publish.event_type];
       assert.equal(parse(publish.payload).ok, true, `slgo-backend ${name} parses`);
     }
     const semantic = new URL("invalid/semantic/", backendDir);
@@ -1691,3 +1692,81 @@ console.log("contract smoke: ok");
 }
 
 console.log("contract smoke (every v0 example, team scores): ok");
+
+// Replay HUD settings (README "Replay HUD settings", "HUD hitmarker").
+{
+  const hud = await import("../src/contracts/index.ts");
+  const settings = readProtocolFile("replay-hud.example.json").payload;
+  const hudOk = (patch) => hud.parseReplayHud({ ...structuredClone(settings), ...patch }).ok;
+  assert.equal(hudOk({}), true, "the example parses");
+  assert.equal(hudOk({ hidden: ["top", "top"] }), false, "duplicate hidden component");
+  assert.equal(hudOk({ hidden: ["scoreboard"] }), false, "unknown component");
+  assert.equal(hudOk({ killfeed: "mine" }), false, "unknown killfeed filter");
+  assert.equal(hudOk({ crosshair: 1 }), false, "crosshair is a boolean");
+  assert.equal(hudOk({ pov_hud: "free" }), false, "unknown pov mode");
+  assert.equal(hud.parseReplayHud({ hidden: [], killfeed: "all", crosshair: false, hitmarker: false }).ok, false, "pov_hud is required");
+  assert.equal(hud.parseReplayHud({ ...settings, extra: 1 }).ok, false, "unknown field");
+  assert.deepEqual(hud.parseReplayHud(hud.DEFAULT_REPLAY_HUD_SETTINGS), { ok: true, value: hud.DEFAULT_REPLAY_HUD_SETTINGS }, "defaults parse");
+
+  for (const preset of hud.REPLAY_HUD_PRESETS) {
+    const applied = { ...hud.REPLAY_HUD_PRESET_SETTINGS[preset], pov_hud: "spectator" };
+    assert.equal(hud.parseReplayHud(applied).ok, true, `${preset} settings parse`);
+    assert.equal(hud.matchReplayHudPreset(applied), preset, `${preset} matches itself`);
+    assert.equal(hud.matchReplayHudPreset({ ...applied, hidden: [...applied.hidden].reverse() }), preset, `${preset}: hidden order does not matter`);
+  }
+  assert.equal(hud.matchReplayHudPreset(settings), "film-pov", "the example is film-pov");
+  assert.equal(hud.matchReplayHudPreset({ ...settings, crosshair: false }), null, "film-pov without the crosshair is custom");
+  assert.equal(hud.matchReplayHudPreset(hud.DEFAULT_REPLAY_HUD_SETTINGS), "all", "defaults are all");
+  assert.deepEqual(hud.REPLAY_HUD_PRESET_SETTINGS.none.hidden, [...hud.REPLAY_HUD_COMPONENTS], "none hides every component");
+
+  const hit = (payload) => hud.parseHudHitmarker(payload).ok;
+  assert.equal(hit({ kind: "regular", size: 1 }), true);
+  assert.equal(hit({ kind: "blocked", size: 2.55 }), true, "the native maximum");
+  assert.equal(hit({ kind: "regular", size: 0 }), false, "size 0 draws nothing and is not sent");
+  assert.equal(hit({ kind: "regular", size: 2.56 }), false, "above the native maximum");
+  assert.equal(hit({ kind: "none", size: 1 }), false, "native None is not sent");
+  assert.equal(hit({ kind: "regular" }), false, "size is required");
+
+  const spectating = readProtocolFile("hud-spectating-replay.example.json").payload;
+  assert.equal(hud.parseHudSpectating(spectating).ok, true, "a target with crosshair parses");
+  assert.equal(hud.parseHudSpectating({ target: { ...spectating.target, crosshair: "dot" } }).ok, false, "unknown crosshair");
+  const { crosshair: _crosshair, ...withoutCrosshair } = spectating.target;
+  assert.equal(hud.parseHudSpectating({ target: withoutCrosshair }).ok, true, "crosshair may be absent");
+  const { money: _money, ...withoutMoney } = spectating.target;
+  assert.equal(hud.parseHudSpectating({ target: withoutMoney }).ok, false, "the other target fields stay required");
+
+  const camera = readProtocolFile("replay-camera.example.json").payload;
+  assert.equal(hud.parseReplayCamera(camera).ok, true, "steps with hud presets parse");
+  const badStep = structuredClone(camera);
+  badStep.script[2].hud = "film";
+  assert.equal(hud.parseReplayCamera(badStep).ok, false, "unknown step hud preset");
+  const nullStep = structuredClone(camera);
+  nullStep.script[2].hud = null;
+  assert.equal(hud.parseReplayCamera(nullStep).ok, false, "a step without a preset omits hud");
+
+  const command = (fields) => hud.parseCommand({ kind: "command.replay.hud", command_id: "h-1", ...fields }).ok;
+  for (const preset of hud.REPLAY_HUD_PRESETS) assert.equal(command({ action: "preset", preset }), true, `preset ${preset}`);
+  assert.equal(command({ action: "preset", preset: "behind" }), false, "a camera preset is not a HUD preset");
+  assert.equal(command({ action: "preset" }), false, "preset needs a preset");
+  assert.equal(command({ action: "component", component: "radar", visible: false }), true);
+  assert.equal(command({ action: "component", component: "radar" }), false, "component needs visible");
+  assert.equal(command({ action: "component", component: "scoreboard", visible: true }), false, "unknown component");
+  assert.equal(command({ action: "killfeed", filter: "self" }), true);
+  assert.equal(command({ action: "killfeed", filter: true }), false);
+  for (const action of ["crosshair", "hitmarker"]) {
+    assert.equal(command({ action, on: true }), true, `${action} on`);
+    assert.equal(command({ action }), false, `${action} needs on`);
+  }
+  assert.equal(command({ action: "pov_hud", mode: "spectator" }), true);
+  assert.equal(command({ action: "pov_hud", mode: "free" }), false);
+  assert.equal(command({ action: "preset", preset: "all", on: true }), false, "unknown field");
+  assert.equal(command({ action: "play" }), false, "unknown action");
+  const cam = (fields) => hud.parseCommand({ kind: "command.replay.camera", command_id: "c-1", ...fields }).ok;
+  assert.equal(cam({ action: "script_set_hud", index: 1, preset: "film-pov" }), true);
+  assert.equal(cam({ action: "script_set_hud", index: 1, preset: null }), true, "null clears the step's preset");
+  assert.equal(cam({ action: "script_set_hud", index: 1 }), false, "script_set_hud needs a preset or null");
+  assert.equal(cam({ action: "script_set_hud", index: 1, preset: "shoulder" }), false, "a follow preset is not a HUD preset");
+  assert.equal(cam({ action: "follow", shot: "cam1", slot: 2, preset: "film-pov" }), false, "a HUD preset is not a follow preset");
+}
+
+console.log("contract smoke (replay HUD settings): ok");

@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 93
-- **Last Active**: 2026-12-08
+- **Total Sessions**: 94
+- **Last Active**: 2026-12-11
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~184 | Active |
+| `journal-2.md` | ~210 | Active |
 | `journal-1.md` | ~1983 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 94 | 2026-12-11 | 回放 HUD 显示控制实机联调 | `6528555`, `88fbf4d`, `25ebcdd`, `4ae5c03`, `f4efc32` | `feat/replay-hud-visibility` |
 | 93 | 2026-12-08 | 修复回放运镜编辑交互 | `90a0929` | `fix/replay-camera-editor-interactions` |
 | 92 | 2026-12-04 | 回放 UI 直接点击 | `e2d790e`, `cbab86b` | `feat/replay-direct-click` |
 | 91 | 2026-12-04 | Replay camera script: protocol and panel | `6d9cc7c` | `feat/replay-camera-script` |

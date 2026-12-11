@@ -754,3 +754,86 @@ const enter = (event = stateEvent, at = T0) => replayReducer(replayReducer(live,
 }
 
 console.log("replay model smoke: mode, position, timeline, players, commands, seek pacer, command budget, optimistic playback, catalog, results, transitions, HUD clock, HUD reset, chat jump, highlights and bar control ok");
+
+// Replay HUD settings (task 12-04-replay-hud-visibility).
+{
+  const hudModel = await import("../src/features/replayhud/model.ts");
+  const replayModel = await import("../src/features/replay/model.ts");
+  const protocol = await import("../packages/protocol/src/index.ts");
+  const defaults = protocol.DEFAULT_REPLAY_HUD_SETTINGS;
+
+  // Actions: what the plugin applies too.
+  const film = hudModel.applyReplayHudAction({ ...defaults, pov_hud: "spectator" }, { action: "preset", preset: "film-pov" });
+  assert.equal(protocol.matchReplayHudPreset(film), "film-pov");
+  assert.equal(film.pov_hud, "spectator", "a preset keeps the pov style");
+  const noRadar = hudModel.applyReplayHudAction(defaults, { action: "component", component: "radar", visible: false });
+  assert.deepEqual(noRadar.hidden, ["radar"]);
+  assert.deepEqual(hudModel.applyReplayHudAction(noRadar, { action: "component", component: "radar", visible: false }).hidden, ["radar"], "hiding twice keeps one entry");
+  assert.deepEqual(hudModel.applyReplayHudAction(noRadar, { action: "component", component: "radar", visible: true }).hidden, []);
+  assert.equal(hudModel.applyReplayHudAction(defaults, { action: "killfeed", filter: "self" }).killfeed, "self");
+  assert.equal(hudModel.applyReplayHudAction(defaults, { action: "crosshair", on: true }).crosshair, true);
+  assert.equal(hudModel.applyReplayHudAction(defaults, { action: "pov_hud", mode: "spectator" }).pov_hud, "spectator");
+
+  // Gates: a match server never reads the settings.
+  assert.equal(hudModel.selectReplayHudGates(film, false), hudModel.MATCH_HUD_GATES, "outside replay mode everything shows");
+  const gates = hudModel.selectReplayHudGates(film, true);
+  assert.deepEqual(Object.entries(gates.visible).filter(([, shown]) => shown).map(([key]) => key), ["killfeed"], "film-pov leaves only the killfeed");
+  assert.deepEqual([gates.killfeedSelf, gates.crosshair, gates.hitmarker, gates.playerPov, gates.preset], [true, true, true, false, "film-pov"]);
+  assert.equal(hudModel.effectiveReplayHud(null, null), defaults, "no replay.hud: defaults");
+  assert.equal(hudModel.effectiveReplayHud(film, { settings: noRadar }), noRadar, "an unanswered change shows first");
+
+  // The bar hides once when `bar` becomes hidden.
+  assert.equal(hudModel.hidesReplayBar(null, film), true, "the first settings already hide it");
+  assert.equal(hudModel.hidesReplayBar(film, film), false, "only on the change");
+  assert.equal(hudModel.hidesReplayBar(defaults, noRadar), false);
+  const shown = { display: "full", control: true };
+  assert.deepEqual(replayModel.replayBarStep(shown, { type: "hide", reason: "replay HUD settings" }), { state: { display: "hidden", control: false }, log: "replay bar hidden: replay HUD settings" });
+  const hidden = { display: "hidden", control: false };
+  assert.deepEqual(replayModel.replayBarStep(hidden, { type: "hide", reason: "x" }), { state: hidden, log: null });
+
+  // Killfeed "only self", the crosshair, kill markers.
+  const who = (id) => ({ player_id: id, display_name: id, team: "ntf" });
+  const entry = (id, killer, victim, assister = null, extra = {}) => ({ entry_id: id, suicide: false, killer: killer && who(killer), assister: assister && who(assister),
+    victim: who(victim), weapon: "ak", headshot: false, viewer: null, visible_remaining_ms: 7_500, ...extra });
+  assert.equal(hudModel.killfeedInvolves(entry("e1", "a", "b"), "a"), true, "killer");
+  assert.equal(hudModel.killfeedInvolves(entry("e1", "a", "b"), "b"), true, "victim");
+  assert.equal(hudModel.killfeedInvolves(entry("e1", "a", "b", "c"), "c"), true, "assister");
+  assert.equal(hudModel.killfeedInvolves(entry("e1", "a", "b"), "d"), false);
+  assert.equal(hudModel.killfeedInvolves(entry("e1", "a", "b"), null), false, "no target: nothing");
+  const target = (crosshair) => ({ player_id: "a", money: 0, item_name: null, ammo: null, round_kills: [], ...(crosshair ? { crosshair } : {}) });
+  assert.equal(hudModel.crosshairShown(gates, target("firearm")), true);
+  assert.equal(hudModel.crosshairShown(gates, target("other")), true);
+  assert.equal(hudModel.crosshairShown(gates, target("none")), false, "aiming, laser, SCP-079");
+  assert.equal(hudModel.crosshairShown(gates, target(null)), false, "an older plugin sends none");
+  assert.equal(hudModel.crosshairShown(gates, null), false, "no first-person target");
+  assert.equal(hudModel.crosshairShown(hudModel.selectReplayHudGates(defaults, true), target("firearm")), false, "crosshair off");
+  const feed = [entry("k1", "a", "b"), entry("k2", "c", "a"), entry("k3", "a", "d", null, { visible_remaining_ms: 2_000 }), entry("k4", "a", "a", null, { suicide: true })];
+  assert.deepEqual(hudModel.freshKills(feed, new Set(), "a").map((kill) => kill.entry_id), ["k1"], "the target's fresh kills only");
+  assert.deepEqual(hudModel.freshKills(feed, new Set(["k1"]), "a"), [], "an entry seen before");
+  assert.deepEqual(hudModel.freshKills(feed, new Set(), null), []);
+  const store = hudModel.createHitmarkerStore();
+  const hits = [];
+  const stop = store.subscribe((hit) => hits.push(hit));
+  store.push("regular", 1.27, 5);
+  stop();
+  store.push("kill", 1, 6);
+  assert.deepEqual(hits, [{ kind: "regular", size: 1.27, atMs: 5, id: 1 }]);
+
+  // The reducer: replay.hud, optimistic settings until answered, a rejection reverts.
+  const hudEvent = (payload) => ({ type: "replay.hud", event_id: "h", server_id: "s", instance_id: "i", sequence: 9, protocol_version: 0, schema_version: 1, round_id: null, payload });
+  let state = replayModel.replayReducer(replayModel.initialReplayState, { type: "event", event: hudEvent(film), receivedAtMs: 0 });
+  assert.equal(state.hud, film);
+  const command = { kind: "command.replay.hud", command_id: "hud-1", action: "component", component: "radar", visible: true };
+  state = replayModel.replayReducer(state, { type: "command", command, label: "HUD 设置", sentAtMs: 1, hud: noRadar });
+  assert.deepEqual(state.pendingHud, { settings: noRadar, ids: ["hud-1"] });
+  const result = (status) => ({ type: "event", receivedAtMs: 2, event: { ...hudEvent(null), type: "command.result", payload: { command_id: "hud-1", command_kind: "command.replay.hud", status } } });
+  assert.equal(replayModel.replayReducer(state, result("accepted")).pendingHud, null, "answered: the plugin's replay.hud is shown");
+  const rejected = replayModel.replayReducer(state, result("rejected"));
+  assert.equal(rejected.pendingHud, null);
+  assert.equal(hudModel.effectiveReplayHud(rejected.hud, rejected.pendingHud), film, "a rejection reverts");
+  const baseline = replayModel.replayReducer(state, { type: "event", receivedAtMs: 3, event: { ...hudEvent(null), type: "sidecar.baseline", payload: { baseline: true } } });
+  assert.deepEqual([baseline.hud, baseline.pendingHud], [null, null], "a new connection waits for the replayed replay.hud");
+  assert.ok(replayModel.REPLAY_EVENT_TYPES.has("replay.hud"));
+}
+
+console.log("replay model smoke (replay HUD settings): ok");
