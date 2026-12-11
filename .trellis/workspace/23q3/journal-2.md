@@ -182,3 +182,29 @@ SLUI 侧回放镜头脚本（SLGO R19）：协议 replay.camera 带 script / dir
 ### Status
 
 [OK] **Completed**
+
+
+## Session 94: 回放 HUD 显示控制实机联调
+<!-- trellis-session: v=2 fp=fd44931aa2f0d04b -->
+
+**Date**: 2026-12-11
+**Task**: 回放 HUD 显示控制实机联调
+**Branch**: `feat/replay-hud-visibility`
+
+### Summary
+
+回放 HUD 设置（四预设、组件开关、击杀信息只看本人、替代准星与命中标记、镜头脚本步骤预设、玩家第一人称 HUD）本地 dev 客户端连生产实测通过；准星改白、命中 X 调到原生约 86%、第一人称 HUD 默认观察者；命中标记相对原生 -3~+1 帧（60 fps），测不出额外延迟。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `6528555` | feat(replay): replay HUD settings, substitute crosshair and hit marker |
+| `88fbf4d` | chore(trellis): replay HUD settings task record and spec notes |
+| `25ebcdd` | fix(replay): white crosshair dot, larger hit marker, hit marker latency record |
+| `4ae5c03` | fix(replay): first-person HUD defaults to the spectator style |
+| `f4efc32` | chore(trellis): replay HUD live test record |
+
+### Status
+
+[OK] **Completed**
