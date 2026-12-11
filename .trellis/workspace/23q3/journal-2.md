@@ -208,3 +208,26 @@ SLUI 侧回放镜头脚本（SLGO R19）：协议 replay.camera 带 script / dir
 ### Status
 
 [OK] **Completed**
+
+
+## Session 95: Game aspect ratio setting for the overlay
+<!-- trellis-session: v=2 fp=0d451306b4b9fc57 -->
+
+**Date**: 2026-12-11
+**Task**: Game aspect ratio setting for the overlay
+**Branch**: `feat/game-aspect-ratio`
+
+### Summary
+
+系统设置新增「游戏画面比例」(铺满/16:9/16:10/4:3)；覆盖层改为对齐游戏客户区内声明比例的最大居中矩形，16:10 笔记本跑 16:9 时不再盖到黑边。用户笔记本实测通过。PR #145。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `cb689b7` | feat(overlay): game aspect setting keeps the overlay off letterbox bars |
+| `4d3412d` | chore(task): game aspect live test record |
+
+### Status
+
+[OK] **Completed**

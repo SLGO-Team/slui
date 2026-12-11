@@ -20,6 +20,7 @@
     "allow-set-backdrop-regions",
     "allow-set-backdrop-options",
     "allow-get-backdrop-available",
+    "allow-set-game-aspect",
     "allow-sidecar-open",
     "allow-sidecar-send",
     "allow-sidecar-close"

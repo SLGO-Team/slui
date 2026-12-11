@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { WorldBlurStrength } from "../../platform/backdrop";
-import type { OverlaySettings as Overlay } from "../../platform/overlaySettings";
+import { GAME_ASPECTS, normalizeOverlaySettings, type OverlaySettings as Overlay } from "../../platform/overlaySettings";
 import { RangeInput, SettingRow, SettingsGroup, Switch } from "./controls";
 
 export function SystemSettings({ id, value, onChange, onReset }: {
@@ -28,5 +28,12 @@ export function SystemSettings({ id, value, onChange, onReset }: {
         <output className="home-number__box" htmlFor={`${baseId}-blur-strength`}>{value.worldBlurStrength}</output>
       </div>
     </SettingRow> : null}
+    <SettingRow htmlFor={`${baseId}-aspect`} label="游戏画面比例"
+      note="游戏分辨率与屏幕比例不同、画面带黑边时（如在 16:10 屏上用 16:9），选游戏的比例，UI 就只显示在画面内、不盖到黑边上。">
+      <select id={`${baseId}-aspect`} className="home-select" value={value.gameAspect}
+        onChange={(event) => onChange({ ...value, gameAspect: normalizeOverlaySettings({ gameAspect: event.target.value }).gameAspect })}>
+        {GAME_ASPECTS.map((aspect) => <option key={aspect} value={aspect}>{aspect === "fill" ? "铺满游戏窗口" : aspect}</option>)}
+      </select>
+    </SettingRow>
   </SettingsGroup>;
 }

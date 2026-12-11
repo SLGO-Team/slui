@@ -1036,6 +1036,18 @@ React components reach all of these only through `src/platform/desktop.ts`,
 `BroadcastChannel` and `localStorage` so a home tab and an overlay tab still drive
 each other.
 
+#### Overlay area (`src-tauri/src/overlay_area.rs`, `src/platform/gameAspect.ts`)
+
+`align_overlay_to` sizes the overlay window to the game's **client** area (`GetClientRect` + `ClientToScreen`),
+never `GetWindowRect`: a windowed game's title bar and borders are not its picture. When the game draws at
+another aspect than its window, Unity letterboxes it inside the window (16:9 in full-screen window mode on a
+16:10 laptop), and nothing outside the game process reports that: no Win32 rect, and the `Screenmanager
+Resolution *` registry values are not live. Do not guess it from captured pixels (SL has many all-black
+scenes). The player declares it instead: `overlay.gameAspect` (`fill` | `16:9` | `16:10` | `4:3`) in the
+settings; the overlay page passes it to `set_game_aspect` (`[w, h]` or `null`), and `overlay_area::fit`
+keeps the overlay to the largest centred rectangle of that aspect. Everything positioned from the overlay
+window (world blur offset, pointer regions, the page's own viewport scaling) follows with no extra mapping.
+
 #### World blur (`src-tauri/src/backdrop.rs`, `src/platform/backdrop.ts`)
 
 CS2 blurs the world under many HUD panels. The overlay cannot read the game, and

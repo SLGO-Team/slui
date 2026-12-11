@@ -3,6 +3,7 @@ mod diag;
 mod backdrop;
 mod game_conditions;
 mod game_log;
+mod overlay_area;
 mod pointer_regions;
 mod relaunch;
 mod settings;
@@ -1287,41 +1288,45 @@ impl InputDiagnostics {
     }
 }
 
-// Returns whether the overlay moved (its backdrops must follow).
+// Covers the game's client area, or the declared aspect within it (overlay_area). Returns whether the overlay
+// moved (its backdrops must follow).
 #[cfg(windows)]
 fn align_overlay_to(
     overlay: windows_sys::Win32::Foundation::HWND,
     game: windows_sys::Win32::Foundation::HWND,
 ) -> bool {
     use windows_sys::Win32::{
-        Foundation::RECT,
-        UI::WindowsAndMessaging::{GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER},
+        Foundation::{POINT, RECT},
+        Graphics::Gdi::ClientToScreen,
+        UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER},
     };
 
-    let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    if unsafe { GetWindowRect(game, &mut rect) } == 0 {
+    // The client area: a windowed game's title bar and borders are not part of its picture.
+    let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let mut origin = POINT { x: 0, y: 0 };
+    if unsafe { GetClientRect(game, &mut client) == 0 || ClientToScreen(game, &mut origin) == 0 } {
         return false;
     }
-    let width = rect.right.saturating_sub(rect.left);
-    let height = rect.bottom.saturating_sub(rect.top);
-    if width <= 0 || height <= 0 {
+    if client.right <= 0 || client.bottom <= 0 {
         return false;
     }
+    let (left, top, width, height) =
+        overlay_area::fit((origin.x, origin.y, client.right, client.bottom), overlay_area::game_aspect());
     let mut overlay_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     let already_aligned = unsafe {
         GetWindowRect(overlay, &mut overlay_rect) != 0
-            && overlay_rect.left == rect.left
-            && overlay_rect.top == rect.top
-            && overlay_rect.right == rect.right
-            && overlay_rect.bottom == rect.bottom
+            && overlay_rect.left == left
+            && overlay_rect.top == top
+            && overlay_rect.right == left + width
+            && overlay_rect.bottom == top + height
     };
     if !already_aligned {
         unsafe {
             SetWindowPos(
                 overlay,
                 std::ptr::null_mut(),
-                rect.left,
-                rect.top,
+                left,
+                top,
                 width,
                 height,
                 // Position only: visibility belongs to sync_overlay_visibility.
@@ -1754,6 +1759,7 @@ pub fn run() {
             backdrop::set_backdrop_regions,
             backdrop::set_backdrop_options,
             backdrop::get_backdrop_available,
+            overlay_area::set_game_aspect,
             theme_pack::list_theme_pack_files,
             sidecar_socket::sidecar_open,
             sidecar_socket::sidecar_send,
