@@ -65,6 +65,7 @@ import { useOverlayHitRegions, type HitRegion } from "./platform/hitRegions";
 import { createPreviewGameForegroundSource, foregroundLoss, subscribeGameForeground, type GameForegroundState } from "./platform/gameForeground";
 import { DEFAULT_AUDIO_SETTINGS } from "./platform/audioSettings";
 import { DEFAULT_OVERLAY_SETTINGS, shouldAutoEnableOverlay } from "./platform/overlaySettings";
+import { useGameAspect } from "./platform/gameAspect";
 import { createSettingsStore, type AppSettings } from "./platform/settings";
 import { DEFAULT_HOTKEYS, hotkeyLabel, isTypableHotkey, type HotkeyCode } from "./platform/hotkeys";
 import { useWorldBlur } from "./platform/backdrop";
@@ -266,6 +267,7 @@ function App({ harness }: AppProps) {
   useEffect(() => subscribeGameConditions(setGameConditions), []);
   const overlayController = useMemo(() => createOverlayWindowController(), []);
   useWorldBlur(overlaySettings.worldBlur, overlaySettings.worldBlurStrength);
+  useGameAspect(overlaySettings.gameAspect);
   // Every close of an open shop goes through here, so the log names its reason. The ref follows at once, so a second
   // close before the next render logs nothing.
   const closeShopFor = useCallback((reason: ShopCloseReason, detail?: string) => {

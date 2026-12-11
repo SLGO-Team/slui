@@ -28,6 +28,7 @@ const APP_COMMANDS: &[&str] = &[
     "set_backdrop_regions",
     "set_backdrop_options",
     "get_backdrop_available",
+    "set_game_aspect",
     "list_theme_pack_files",
     "sidecar_open",
     "sidecar_send",

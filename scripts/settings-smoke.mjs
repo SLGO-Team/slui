@@ -5,7 +5,7 @@ import { DEFAULT_AUDIO_SETTINGS } from "../src/platform/audioSettings.ts";
 import {
   DEFAULT_HOTKEYS, HOTKEY_ACTIONS, eventDigit, hotkeyFromEvent, hotkeyLabel, hotkeyOwner, hotkeyVirtualKey, isBindableFor, isBindableHotkey, isBindableScoreboardHotkey, isTypableHotkey,
 } from "../src/platform/hotkeys.ts";
-import { DEFAULT_OVERLAY_SETTINGS, shouldAutoEnableOverlay } from "../src/platform/overlaySettings.ts";
+import { DEFAULT_OVERLAY_SETTINGS, GAME_ASPECTS, gameAspectRatio, shouldAutoEnableOverlay } from "../src/platform/overlaySettings.ts";
 
 // Missing or unreadable files fall back to the radar contract defaults.
 for (const text of [null, undefined, "", "{", "null", "[]", "42", "\"text\""]) {
@@ -64,6 +64,16 @@ assert.equal(overlayOf({ worldBlur: "false" }).worldBlur, true, "recover a strin
 assert.equal(overlayOf({ worldBlurStrength: 3 }).worldBlurStrength, 3);
 for (const worldBlurStrength of [0, 4, 1.5, "2", null]) assert.equal(overlayOf({ worldBlurStrength }).worldBlurStrength, 1, `recover ${String(worldBlurStrength)}`);
 assert.equal(overlayOf({ autoEnableOnConnect: false }).worldBlur, true, "files written before the blur keep its default");
+
+// Game aspect (task 12-11-game-aspect-ratio): fills the game window by default; only a listed ratio is accepted.
+assert.equal(DEFAULT_OVERLAY_SETTINGS.gameAspect, "fill");
+for (const gameAspect of GAME_ASPECTS) assert.equal(overlayOf({ gameAspect }).gameAspect, gameAspect);
+for (const gameAspect of ["21:9", "16/9", 1.78, null, undefined]) assert.equal(overlayOf({ gameAspect }).gameAspect, "fill", `recover ${String(gameAspect)}`);
+assert.equal(overlayOf({ worldBlur: false }).gameAspect, "fill", "files written before the aspect keep its default");
+assert.equal(gameAspectRatio("fill"), null);
+assert.deepEqual(gameAspectRatio("16:9"), [16, 9]);
+assert.deepEqual(gameAspectRatio("16:10"), [16, 10]);
+assert.deepEqual(gameAspectRatio("4:3"), [4, 3]);
 
 // Shop volume: 0-1 of the CS2 volumes, 15% by default; out-of-range values clamp, anything else recovers.
 assert.equal(DEFAULT_AUDIO_SETTINGS.shopVolume, 0.15);
@@ -177,7 +187,7 @@ assert.equal(hotkeyOwner(DEFAULT_HOTKEYS, "KeyT"), null);
 
 // Round trip keeps all eleven preferences plus the overlay, hotkeys and audio blocks.
 const custom = {
-  overlay: { autoEnableOnConnect: false, worldBlur: false, worldBlurStrength: 2 },
+  overlay: { autoEnableOnConnect: false, worldBlur: false, worldBlurStrength: 2, gameAspect: "16:9" },
   radar: { ...DEFAULT_RADAR_PREFERENCES, orientation: "heading-up", mapScale: 0.25, hudScale: 1.1, dynamicZoom: true },
   hotkeys: { shop: "F3", scoreboard: "KeyT", chatGlobal: "KeyY", chatTeam: "F4", replay: "F6", replayControl: "F8" },
   audio: { shopVolume: 0.55 },
