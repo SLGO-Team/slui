@@ -969,7 +969,7 @@ export type ReplayHudSettings = {
   pov_hud: ReplayHudPovMode;
 };
 /** The settings before any `replay.hud` (older plugins send none). */
-export const DEFAULT_REPLAY_HUD_SETTINGS: ReplayHudSettings = { hidden: [], killfeed: "all", crosshair: false, hitmarker: false, pov_hud: "player" };
+export const DEFAULT_REPLAY_HUD_SETTINGS: ReplayHudSettings = { hidden: [], killfeed: "all", crosshair: false, hitmarker: false, pov_hud: "spectator" };
 const ALL_BUT_KILLFEED: ReplayHudComponent[] = REPLAY_HUD_COMPONENTS.filter((component) => component !== "killfeed");
 /** What each preset sets; a preset leaves `pov_hud` alone. The plugin keeps the same table. */
 export const REPLAY_HUD_PRESET_SETTINGS: Readonly<Record<ReplayHudPreset, Omit<ReplayHudSettings, "pov_hud">>> = {

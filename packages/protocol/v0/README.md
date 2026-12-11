@@ -785,12 +785,12 @@ and replayed after the baseline (after `replay.camera`), no time fields.
   is the first-person target (none without one).
 - `crosshair`, `hitmarker`: draw the substitute crosshair (from `hud.spectating`
   `crosshair`) and hit marker (`hud.hitmarker`), in first person only.
-- `pov_hud`: `player` (the first-person HUD as the target saw it) or
-  `spectator` (the spectator style).
+- `pov_hud`: `spectator` (the spectator style, the default) or `player` (the
+  first-person HUD as the target saw it, opt-in).
 
 Before any `replay.hud` (an older plugin) the client uses `hidden: []`,
 `killfeed: "all"`, `crosshair: false`, `hitmarker: false`, `pov_hud:
-"player"`, and goes back to that when it leaves replay mode. The plugin
+"spectator"`, and goes back to that when it leaves replay mode. The plugin
 publishes it when the viewer gains `replay-hud`, and on every change.
 
 Presets (`REPLAY_HUD_PRESET_SETTINGS`; a preset leaves `pov_hud` alone):

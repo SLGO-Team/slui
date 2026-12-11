@@ -905,7 +905,7 @@ design §12 and task `11-17-demo-replay-bar-fixes` (CS2 behaviour read from the 
   menu): a 「HUD」 text button (18px bold `#e0e0e0`, white while open) left of 退出 opens a two-column popup in the bar's
   popup look (`.replay-popup`, 440 design px, right-aligned with its button): 预设 (four radio entries, the matching one
   checked, 「（自定义）」 in the title otherwise), 击杀信息 全部 / 只看本人, 替代原生界面 准星 / 命中标记, 第一人称 HUD
-  玩家本人 / 观察者; the right column lists the nine components as checkboxes. Titles 14px `#a0a0a0`; checks are 14px
+  观察者 (default) / 玩家本人; the right column lists the nine components as checkboxes. Titles 14px `#a0a0a0`; checks are 14px
   boxes (radio round) filled white with a 3px popup-colour inset when on. Each click is one `command.replay.hud` shown
   at once; the popup stays open. Hidden only when the plugin never sent `replay.hud`. A camera script step's editor
   gets a 「HUD」 select (不变 / the four presets) and a step with a preset shows it as a 12px `#a0a0a0` outlined tag.

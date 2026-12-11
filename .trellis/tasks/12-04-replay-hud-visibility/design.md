@@ -82,9 +82,9 @@ export type ReplayHudEvent = ProtocolEnvelope<ReplayHudSettings, "replay.hud">;
 
 - 解析严格：键全集、`hidden` 无重复且 ≤ 9、枚举值封闭。非法载荷按现有规则丢弃并记诊断。
 - 发布时机：观众进入回放（有 `replay` + `replay-hud`）时强制发一次；状态变化发给本人；没有录像时也发（状态不随录像走）。
-- SLUI 没收到过（旧插件）= 默认值：`hidden: []`、`killfeed: "all"`、`crosshair: false`、`hitmarker: false`、`pov_hud: "player"`。
+- SLUI 没收到过（旧插件）= 默认值：`hidden: []`、`killfeed: "all"`、`crosshair: false`、`hitmarker: false`、`pov_hud: "spectator"`。
   断线、离开回放模式时 SLUI 把它清回默认（与 `replay.camera` 同样的重置时机）。
-- `pov_hud` 默认 `player`：D4 已定「玩家本人」为新的第一人称样式，观察者样式是可切回的选项。
+- `pov_hud` 默认 `spectator`（用户 2026-12-11 实测后改定）：默认仍是观察者样式，「玩家本人」是可选项。
 
 ### 1.4 命令 `command.replay.hud`
 

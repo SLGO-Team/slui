@@ -729,8 +729,8 @@ function HudMenu({ settings, left, onAction }: { settings: ReplayHudSettings; le
         {entry("crosshair", REPLAY_HUD_TEXT.crosshair, settings.crosshair, { action: "crosshair", on: !settings.crosshair })}
         {entry("hitmarker", REPLAY_HUD_TEXT.hitmarker, settings.hitmarker, { action: "hitmarker", on: !settings.hitmarker })}
         <div className="replay-hud-menu__title">{REPLAY_HUD_TEXT.pov}</div>
-        {entry("pov-player", REPLAY_HUD_TEXT.povPlayer, settings.pov_hud === "player", { action: "pov_hud", mode: "player" }, true)}
         {entry("pov-spectator", REPLAY_HUD_TEXT.povSpectator, settings.pov_hud === "spectator", { action: "pov_hud", mode: "spectator" }, true)}
+        {entry("pov-player", REPLAY_HUD_TEXT.povPlayer, settings.pov_hud === "player", { action: "pov_hud", mode: "player" }, true)}
       </div>
       <div className="replay-hud-menu__column">
         <div className="replay-hud-menu__title">{REPLAY_HUD_TEXT.components}</div>
